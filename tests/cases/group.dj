@@ -1,0 +1,10 @@
+group demo.math;
+
+int quadrado(int x) {
+    return x * x;
+}
+
+int main() {
+    writeln("quadrado=", quadrado(9));
+    return 0;
+}

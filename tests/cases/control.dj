@@ -1,0 +1,23 @@
+int main() {
+    int soma = 0;
+    for (int i = 0; i < 5; i++) {
+        soma += i;
+    }
+    writeln("for=", soma);
+
+    int n = 3;
+    while (n > 0) {
+        write(n);
+        n--;
+    }
+    writeln("");
+
+    if (soma == 10 && n == 0) {
+        writeln("if-ok");
+    } else {
+        nops;
+    }
+
+    writeln(n == 0 ? "tern-ok" : "tern-fail");
+    return 0;
+}

@@ -1,0 +1,5 @@
+foo=7
+nome=Ana
+literal={$foo}
+soma=8
+membro=3

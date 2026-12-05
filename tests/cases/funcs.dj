@@ -1,0 +1,29 @@
+int dobro(int x) {
+    return x * 2;
+}
+
+int inc(global int x) {
+    x = x + 1;
+    return x;
+}
+
+int add(int a, int b = 10) {
+    return a + b;
+}
+
+int main() {
+    int v = 5;
+    writeln("dobro=", dobro(v));
+    inc(v);
+    writeln("inc=", v);
+    writeln("add=", add(1), " add2=", add(1, 2));
+
+    int[] xs = [3, 4, 5];
+    int total = 0;
+    foreach (x; xs) total += x;
+    writeln("total=", total);
+
+    foreach (global x; xs) x = x * 2;
+    writeln("first=", xs[0], " length=", xs.length);
+    return 0;
+}

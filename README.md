@@ -1,0 +1,495 @@
+# Djavi
+
+**Djavi** é uma linguagem de programação e um compilador livres (GPLv2),
+inspirados na linguagem D, com sintaxe parecida com Java e C++ — mas mais
+simples e segura.
+
+> Autor: **JavaNunes Rosenberg** — <javanunes@gmail.com>
+> Data de criação: **05/12/2026**
+
+## Por que o nome "Djavi"?
+
+- O **"D"** homenageia a linguagem **D**.
+- **"javi"** é uma alusão ao **Java**, já que a sintaxe de D lembra Java.
+- Juntos, **"D" + "Javi"** soam como a palavra francesa **"Déjà vu"** — a
+  sensação de já ter visto algo antes. Quem programa em Djavi sente que já
+  viu Java e C++ melhorados e mais simples.
+
+## Filosofia
+
+O Djavi é fácil e seguro como o D, mas sem o peso que tornou o D impopular:
+**nunca** usamos `libphobos` nem `libdruntime`.
+
+Os programas Djavi são executados por uma **máquina virtual própria**
+(`djavi-vm`), embutida no compilador. Ela usa apenas `libc`, `libstdc++` e
+`libgcc` — nunca `libphobos` nem `libdruntime`.
+
+Assim, os executáveis gerados rodam em uma enorme variedade de sistemas,
+principalmente **Linux** e, secundariamente, **Windows**, em processadores
+**x86 e x64**.
+
+O próprio compilador `djavi` é um executável **estático**, pensado para
+funcionar até em um sistema com bibliotecas danificadas ou ausentes.
+
+## Como funciona
+
+O comando `djavi` lê o arquivo `.dj`, carrega os imports locais, confere a
+sintaxe e gera **bytecode Djavi**. Depois ele copia uma das máquinas virtuais
+embutidas no próprio compilador e anexa o bytecode, formando o executável
+final. Sem `--static`, usa a VM dinâmica; com `--static`, usa a VM estática.
+
+O Djavi **não chama `g++`, `clang++`, `dmd` nem nenhum outro compilador**
+para produzir o programa do usuário. Também não gera C++ intermediário. A
+única ferramenta necessária para usar o compilador já pronto é o próprio
+`djavi`.
+
+O binário `djavi` é **estático**, então ele continua rodando mesmo que as
+bibliotecas compartilhadas do sistema estejam quebradas. Para gerar novos
+programas, **não é preciso ter um compilador C++ instalado**.
+
+## Requisitos
+
+Para **usar** o Djavi pronto:
+
+- Nenhum compilador externo.
+- Programas padrão usam as bibliotecas compartilhadas do sistema (`libc`,
+  `libstdc++`); programas gerados com `--static` não dependem delas.
+
+Para **construir** o Djavi a partir do código-fonte:
+
+- Um compilador C++17 (por padrão `g++`; use `CXX=clang++` se preferir).
+- `make` no Linux/macOS, ou `build.bat` no Windows.
+- Bibliotecas estáticas do sistema (`libc.a`, `libstdc++.a`, `libgcc.a`)
+  para gerar o compilador estático. Na maioria das distribuições Linux elas
+  vêm com o pacote de desenvolvimento do GCC.
+
+## Compilando o compilador
+
+```sh
+make
+```
+
+Isso gera o executável **`djavi`**, estaticamente linkado por padrão, junto
+com as máquinas virtuais **`djavi-vm`** (dinâmica) e **`djavi-vm-static`**
+(estática), ambas embutidas.
+
+Se o seu sistema não tiver as bibliotecas estáticas, compile o compilador e
+as VMs dinamicamente:
+
+```sh
+make STATIC= VM_STATIC=
+```
+
+Instalação:
+
+```sh
+sudo make install
+```
+
+### Windows (secundário)
+
+No Windows, use o **MinGW-w64** (por exemplo via MSYS2). Com o `g++` e o
+`ld` no `PATH`, basta executar:
+
+```bat
+build.bat
+```
+
+O `build.bat` compila as VMs dinâmica e estática e incorpora os bytes de
+ambas ao `djavi.exe`. Os programas gerados no Windows nunca chamam `g++` na
+hora de compilar; sem `--static` usam a VM dinâmica, com `--static` a VM
+estática.
+
+## Como usar
+
+A forma de usar lembra a de um compilador tradicional:
+
+```sh
+djavi arquivo.dj -o meuprograma
+```
+
+Se não houver erros, é criado o executável `meuprograma`, **dinâmico por
+padrão**. Para criar um **executável estático/monolítico** (não depende de
+bibliotecas compartilhadas — ideal para reparar sistemas com bibliotecas
+corrompidas):
+
+```sh
+djavi --static arquivo.dj -o meuprograma
+```
+
+### Opções
+
+| Opção | Descrição |
+| --- | --- |
+| `-o <nome>` | Nome do executável de saída (padrão: nome do `.dj`). |
+| `--static` | Gera a saída estática/monolítica usando a VM estática. |
+| `--run` | Compila e executa em seguida. |
+| `--keep` | Mantém uma cópia do bytecode em `<saída>.djbc`. |
+| `--emit-bc` | Apenas gera o bytecode Djavi (não monta executável). |
+| `-h`, `--help` | Mostra a ajuda. |
+| `--version` | Mostra a versão. |
+
+O Djavi **só aceita arquivos com a extensão `.dj`**. Qualquer outro arquivo
+é recusado com uma mensagem clara.
+
+### Mensagens de erro
+
+Os erros mostram o **arquivo**, a **linha**, a **coluna**, o trecho do código
+e uma **dica** em linguagem simples, pensada para crianças e iniciantes:
+
+```
+Erro no arquivo "ola.dj" na linha 3, coluna 5:
+  esperava ';' no final desta instrucao
+
+      return 0;
+      ^
+
+Dica: Talvez tenha faltado um ';' no final da linha anterior.
+```
+
+## Um primeiro programa
+
+```d
+// ola.dj
+int main() {
+    writeln("Ola, Mundo! Bem-vindo ao Djavi.");
+    return 0;
+}
+```
+
+```sh
+djavi ola.dj -o ola
+./ola
+```
+
+## Guia rápido da linguagem
+
+### Comentários
+
+```d
+// comentário de uma linha
+
+/* comentário
+   de várias linhas */
+
+/+ comentário aninhado no estilo D +/
+```
+
+### `group`: o namespace do Djavi
+
+No lugar de `module` do D, o Djavi usa **`group`**. Há duas formas:
+
+```d
+// Forma de arquivo: vale para o arquivo inteiro
+group minha.livraria;
+
+// Forma de bloco: cria um namespace explícito
+group util {
+    int soma(int a, int b) { return a + b; }
+}
+```
+
+Nomes com ponto viram grupos aninhados internamente (`group a.b;` →
+`a.b`). A função `main` continua sendo o ponto de entrada do programa.
+
+### `global`: passagem por referência
+
+No lugar de `ref` do D, o Djavi usa **`global`**. Um parâmetro marcado com
+`global` é passado por referência:
+
+```d
+int somar(global int alvo, int valor) {
+    alvo = alvo + valor;
+    return alvo;
+}
+
+int main() {
+    int x = 1;
+    somar(x, 10);
+    writeln(x); // 11
+    return 0;
+}
+```
+
+Também funciona no `foreach`:
+
+```d
+foreach (global x; numeros) {
+    x = x * 2; // altera o vetor original
+}
+```
+
+### `nops`: não faz nada
+
+**`nops`** é uma instrução que não faz absolutamente nada. Serve para
+preencher blocos `else` ou de tratamento de erro onde não se quer fazer nada:
+
+```d
+if (tudoCerto) {
+    writeln("ok");
+} else {
+    nops;
+}
+```
+
+### Tipos
+
+`void`, `bool`, `char`, `byte`, `ubyte`, `short`, `ushort`, `int`, `uint`,
+`long`, `ulong`, `float`, `double`, `real`, `string`, `size_t`, `auto`.
+
+Também existem os apelidos `int8/16/32/64`, `uint8/16/32/64`,
+`float32/float64`.
+
+Vetores usam `tipo[]`:
+
+```d
+int[] numeros = [10, 20, 30];
+writeln(numeros.length); // 3
+```
+
+### Variáveis
+
+```d
+int idade = 18;
+string nome = "Ana";
+double altura = 1.75;
+auto copia = idade;
+bool pronto = true;
+```
+
+Variáveis sem valor inicial são inicializadas com o valor padrão do tipo.
+
+### Funções
+
+```d
+int dobro(int x) {
+    return x * 2;
+}
+
+int add(int a, int b = 10) { // valor padrão
+    return a + b;
+}
+
+int quadrado(int x); // protótipo
+```
+
+`main` pode receber os argumentos da linha de comando:
+
+```d
+int main(string[] args) {
+    writeln("argumentos: ", args.length);
+    return 0;
+}
+```
+
+### Controle de fluxo
+
+```d
+if (condicao) {
+    // ...
+} else if (outra) {
+    // ...
+} else {
+    nops;
+}
+
+while (condicao) { /* ... */ }
+
+do {
+    /* ... */
+} while (condicao);
+
+for (int i = 0; i < 10; i++) { /* ... */ }
+
+foreach (item; colecao) { /* ... */ }
+foreach (int item; colecao) { /* ... */ }
+foreach (global item; colecao) { /* ... */ }
+
+switch (valor) {
+    case 1: {
+        writeln("um");
+        break;
+    }
+    case 2: {
+        writeln("dois");
+        break;
+    }
+    default: {
+        nops;
+    }
+}
+
+break;
+continue;
+return valor;
+```
+
+Os `case` do `switch` seguem o comportamento de D/C: sem `break`, o
+controle "escorrega" para o próximo caso. Use `break` quando quiser parar.
+
+### Verificações de segurança (`assert`)
+
+`assert(condicao)` verifica uma condição em tempo de execução. Se ela for
+falsa, o programa mostra uma mensagem clara e para, ajudando a encontrar
+erros cedo:
+
+```d
+int idade = 18;
+assert(idade >= 0); // se falhar, mostra o arquivo e a linha
+```
+
+### Textos e interpolação
+
+Textos usam aspas duplas. Dentro de um texto, `{$variavel}` é trocado pelo
+valor da variável:
+
+```d
+int foo = 42;
+writeln("foo = {$foo}");        // foo = 42
+writeln("literal: \{$foo}");    // literal: {$foo}
+```
+
+A barra invertida antes de `{` (`\{`) desliga a interpolação. Aceita-se
+também expressões simples dentro das chaves, como `{$nome.length}`.
+
+Escapes: `\n`, `\t`, `\r`, `\\`, `\"`, `\'`, `\0`.
+
+O operador **`~`** concatena textos, como no D:
+
+```d
+string s = "Ola, " ~ nome ~ "!";
+```
+
+### Comandos internos
+
+| Comando | Resultado |
+| --- | --- |
+| `__time__` | Data e hora atuais: `"dd/mm/aaaa hh:mm"`. |
+| `__os__` | Nome do sistema operacional hospedeiro (`Linux`, `Windows`, ...). |
+| `__cpu__` | Nome do processador hospedeiro. |
+| `__file__` | Nome do arquivo `.dj` (bônus). |
+| `__line__` | Linha atual no `.dj` (bônus). |
+
+```d
+writeln("Agora: ", __time__);
+writeln("Sistema: ", __os__);
+writeln("CPU: ", __cpu__);
+```
+
+### Saída de dados
+
+`write`, `writeln`, `print` e `println` imprimem na saída padrão, aceitando
+vários argumentos:
+
+```d
+writeln("x = ", x, " e y = ", y);
+```
+
+### Entrada, imports e comandos externos
+
+`readln()` lê uma linha da entrada padrão. Métodos e funções de texto comuns
+do D estão disponíveis: `strip`, `stripLeft`, `stripRight`, `toLower`,
+`toUpper` e `chomp`.
+
+```d
+string nome = readln().strip();
+writeln("Olá, ", nome);
+```
+
+`import` aceita o estilo Java (`import java.util.*;`, `import pacote.Classe;`)
+e também formas do D (`import std.stdio;`, `import io = std.stdio;`,
+`import std.stdio : writeln;`). Imports que correspondem a arquivos `.dj`
+locais são carregados de verdade:
+
+```d
+import lib.math;          // carrega lib/math.dj
+import m = lib.math;      // alias
+import lib.pacote.*;      // carrega os .dj da pasta lib/pacote
+```
+
+A busca começa na pasta do arquivo que contém o `import` e depois usa a pasta
+atual. Módulos `std.*` e imports sem arquivo local são aceitos como módulos
+embutidos/opcionais.
+
+`system` executa um comando no sistema operacional e devolve a saída padrão
+como texto:
+
+```d
+string saida = system("ls -la");
+writeln(saida);
+```
+
+### Operadores
+
+Aritméticos: `+ - * / %`
+Concatenação de texto: `~`
+Comparação: `== != < > <= >=`
+Lógicos: `&& || !`
+Bit a bit: `& | ^ ~ << >>`
+Atribuição: `= += -= *= /= %= &= |= ^= <<= >>=`
+Incremento/decremento: `++ --`
+Ternário: `cond ? a : b`
+Acesso: `obj.membro`, `vetor[indice]`
+
+## Documentação
+
+- [Palavras reservadas e palavras-chave](docs/keywords.md)
+- [Gramática resumida](docs/grammar.md)
+
+## Exemplos
+
+Veja a pasta [`examples/`](examples/):
+
+- `helloworld.dj` — o primeiro programa.
+- `tour.dj` — passeio pela linguagem (group, global, nops, foreach,
+  interpolação e comandos internos).
+
+## Testes
+
+```sh
+make test
+```
+
+A suíte compila, executa e compara a saída de vários programas, testa imports
+entre arquivos, mensagens de erro, linkagem dinâmica/estática e confirma que
+o Djavi funciona mesmo sem `g++`/`clang++` disponíveis no `PATH`.
+
+## Estrutura do projeto
+
+```
+src/
+  common.hpp      definições comuns, erros amigáveis, tokens
+  lexer.*         análise léxica
+  ast.hpp         árvore sintática abstrata
+  parser.*        análise sintática + interpolação
+  bytecode.hpp    formato do bytecode e rodapé do executável
+  bytegen.*       geração de bytecode
+  main.cpp        interface de linha de comando
+vm/
+  vm_main.cpp     máquina virtual embutida no compilador
+examples/         programas de exemplo
+tests/            casos de teste e script de testes
+docs/             documentação da linguagem
+```
+
+## Limitações desta versão (0.4.0)
+
+O Djavi já é útil e gera programas reais, mas ainda é um subconjunto. Ainda
+não existem, por exemplo:
+
+- classes, structs e templates;
+- enums e `mixin`;
+- arrays associativos;
+- exceções (`try`/`catch`/`throw`);
+- ponteiros e gerenciamento manual de memória.
+
+O `import` já carrega arquivos `.dj` e seus módulos. As construções acima
+precisam ser implementadas no parser, no bytecode e na VM antes de poderem
+ser importadas. Elas serão adicionadas em fases, mantendo a filosofia:
+código-fonte simples, executáveis autocontidos quando desejado e
+portabilidade.
+
+## Licença
+
+Djavi é software livre, distribuído sob os termos da **GNU General Public
+License versão 2 (GPLv2)**. Veja o arquivo [LICENSE](LICENSE).

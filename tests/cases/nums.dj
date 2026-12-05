@@ -1,0 +1,15 @@
+int main() {
+    int hex = 0xFF;
+    int bin = 0b1010;
+    int big = 1_000_000;
+    double pi = 3.14;
+    char letra = 'A';
+    bool ok = true;
+    string s = "a" ~ "b";
+
+    writeln(hex, " ", bin, " ", big);
+    writeln(pi);
+    writeln(letra, " ", ok);
+    writeln(s, " ", s.length);
+    return 0;
+}

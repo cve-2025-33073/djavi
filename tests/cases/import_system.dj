@@ -1,0 +1,11 @@
+import std.stdio;
+import std.string : strip;
+import java.util.*;
+
+int main() {
+    writeln("import-ok");
+    string saida = system("echo djavi-system");
+    writeln("system=", saida.strip());
+    writeln("lower=", "  DJAVI  ".strip().toLower());
+    return 0;
+}

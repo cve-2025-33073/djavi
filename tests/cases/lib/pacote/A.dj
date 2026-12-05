@@ -1,0 +1,1 @@
+string nomeA() { return "A"; }

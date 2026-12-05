@@ -1,0 +1,12 @@
+# Artefatos de compilacao do compilador Djavi
+*.o
+/djavi
+/djavi.exe
+/build/
+
+# Bytecode e executaveis gerados durante os testes
+*.djbc
+tests/out/
+
+# Outros
+AGENTS.md

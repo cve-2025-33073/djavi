@@ -1,0 +1,40 @@
+int main() {
+    int soma = 0;
+    int i = 0;
+    do {
+        soma += i;
+        i++;
+    } while (i < 4);
+    writeln("do=", soma);
+
+    switch (soma) {
+        case 0: {
+            writeln("zero");
+            break;
+        }
+        case 6: {
+            writeln("seis");
+            break;
+        }
+        default: {
+            writeln("outro");
+        }
+    }
+
+    switch (1) {
+        case 1: {
+            writeln("um");
+        }
+        case 2: {
+            writeln("dois");
+            break;
+        }
+        default: {
+            nops;
+        }
+    }
+
+    assert(soma == 6);
+    writeln("assert-ok");
+    return 0;
+}

@@ -1,0 +1,32 @@
+import std.stdio;
+import std.string;
+
+void main() {
+    string nome;
+    int a;
+    int b;
+    inc c;
+    string ret;
+    writeln("--- Cadastro de Usuários (Digite 'sair' para encerrar) ---");
+
+    while (true) {
+        a = 1;
+        b = 2; 
+        write("Digite o seu nome: ");
+        
+        // Lendo a entrada do usuário
+        nome = readln().strip(); 
+
+        // Condição de saída
+        if (nome == "sair") {
+            writeln("Saindo do programa...");
+            break;
+        }
+        c = a + b;
+        system("ls");
+        writeln("Soma -> {$c}");
+        writeln("Comando -> {$ret}");        
+        writeln("Olá, ", nome, "! Nome registrado com sucesso.");
+        writeln("-------------------------------------------");
+    }
+}

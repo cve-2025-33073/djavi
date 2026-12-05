@@ -1,0 +1,4 @@
+int main() {
+    writeln("Ola, Mundo!");
+    return 0;
+}

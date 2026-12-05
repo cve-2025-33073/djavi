@@ -1,0 +1,10 @@
+int main() {
+    int foo = 7;
+    string nome = "Ana";
+    writeln("foo={$foo}");
+    writeln("nome={$nome}");
+    writeln("literal=\{$foo}");
+    writeln("soma={$foo + 1}");
+    writeln("membro={$nome.length}");
+    return 0;
+}

@@ -1,0 +1,3 @@
+import lib.math;
+
+int triplo(int x) { return lib.math.dobro(x) + x; }

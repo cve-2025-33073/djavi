@@ -1,0 +1,14 @@
+import lib.math;
+import m = lib.math;
+import lib.other;
+import lib.pacote.*;
+import java.util.*;
+
+int main() {
+    writeln("soma=", soma(2, 3));
+    writeln("alias=", m.soma(7, 8));
+    writeln("qualificado=", lib.math.dobro(5));
+    writeln("cruzado=", lib.other.triplo(4));
+    writeln("pacote=", nomeA(), nomeB());
+    return 0;
+}

@@ -1,0 +1,9 @@
+int main() {
+    string t = __time__;
+    string o = __os__;
+    string c = __cpu__;
+    writeln(t.length > 10 ? "time-ok" : "time-fail");
+    writeln(o.length > 0 ? "os-ok" : "os-fail");
+    writeln(c.length > 0 ? "cpu-ok" : "cpu-fail");
+    return 0;
+}

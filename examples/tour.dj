@@ -1,0 +1,55 @@
+// ============================================================================
+//  Passeio pela linguagem Djavi
+//  Mostra: group, funcoes, global (por referencia), nops, vetores, foreach,
+//  interpolacao de textos {$variavel} e os comandos __time__, __os__, __cpu__.
+// ============================================================================
+group tour;
+
+// "global" e o equivalente ao "ref" do D: o parametro e passado por
+// referencia, entao mudancas dentro da funcao afetam a variavel original.
+int somar(global int alvo, int valor) {
+    alvo = alvo + valor;
+    return alvo;
+}
+
+string saudacao(string nome) {
+    // O operador ~ concatena textos, como no D.
+    return "Ola, " ~ nome ~ "!";
+}
+
+int main(string[] args) {
+    int foo = 42;
+    string nome = "JavaNunes";
+
+    writeln("foo = {$foo}");
+    writeln("nome = {$nome}");
+    writeln("escapado: \{$foo}");
+
+    writeln("data e hora: ", __time__);
+    writeln("sistema: ", __os__);
+    writeln("processador: ", __cpu__);
+    writeln("arquivo: ", __file__, " (linha ", __line__, ")");
+    writeln(saudacao(nome));
+
+    int x = 1;
+    somar(x, 10);
+    writeln("x depois de somar(global): ", x);
+
+    int[] numeros = [10, 20, 30];
+    int total = 0;
+    foreach (n; numeros) total += n;
+    writeln("total: ", total, "  length: ", numeros.length);
+
+    for (int i = 0; i < 3; i++) {
+        write(i, " ");
+    }
+    writeln("");
+
+    if (total > 100) {
+        writeln("total grande");
+    } else {
+        nops; // nao faz nada de proposito
+    }
+
+    return 0;
+}
