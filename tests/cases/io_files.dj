@@ -1,0 +1,28 @@
+int main() {
+    string caminho = "tests/out/djavi_io_test.txt";
+    auto arquivo = File(caminho, "w");
+    arquivo.writeln("Mark Zbikowski");
+    arquivo.close();
+
+    auto anexo = File(caminho, "a");
+    anexo.writeln("Ada Lovelace");
+    anexo.close();
+
+    writeln(exists(caminho));
+    writeln(isFile(caminho));
+    writeln(isDir(caminho));
+    writeln(getSize(caminho) > 0);
+    writeln(readText(caminho).strip());
+
+    auto leitura = File(caminho, "r");
+    writeln(leitura.readln().strip());
+    writeln(leitura.isOpen);
+    leitura.close();
+    writeln(leitura.closed);
+
+    string copia = "tests/out/djavi_io_copy.txt";
+    writeln(copy(caminho, copia));
+    writeln(remove(copia));
+    writeln(remove(caminho));
+    return 0;
+}

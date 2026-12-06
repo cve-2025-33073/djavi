@@ -1,10 +1,12 @@
 # Djavi — Gramática resumida
 
-Notação EBNF simplificada da versão 0.1.0.
+Notação EBNF simplificada da versão 0.6.0.
 
 ```ebnf
-Program     = { GroupFile | TopDecl } EOF ;
+Program     = { ImportDecl | GroupFile | TopDecl } EOF ;
 
+ImportDecl  = "import" [ Ident "=" ] QName [ "." "*" ]
+              [ ":" Ident { "," Ident } ] ";" ;
 GroupFile   = "group" QName ( ";" | "{" { TopDecl } "}" ) ;
 QName       = Ident { "." Ident } ;
 
@@ -32,6 +34,9 @@ Stmt        = Block
             | "for" "(" [ ForInit ] ";" [ Expr ] ";" [ Expr ] ")" Stmt
             | "foreach" "(" [ "global" ] [ Type ] Ident ";" Expr ")" Stmt
             | "switch" "(" Expr ")" "{" { SwitchCase } "}"
+            | "try" Block [ "catch" "(" Type Ident ")" Block ]
+                          [ "finally" Block ]
+            | "throw" Expr ";"
             | "return" [ Expr ] ";"
             | "break" ";"
             | "continue" ";"
@@ -70,6 +75,7 @@ Postfix     = Primary { "(" [ Args ] ")"
                       | "++" | "--" } ;
 Primary     = IntLit | FloatLit | StringLit | CharLit
             | "true" | "false" | "null"
+            | "new" Ident { "." Ident } "(" [ Args ] ")"
             | Ident
             | "__time__" | "__os__" | "__cpu__" | "__file__" | "__line__"
             | "(" Expr ")"
@@ -92,3 +98,6 @@ AssignOp    = "=" | "+=" | "-=" | "*=" | "/=" | "%="
   segurança em tempo de execução.
 - `group` e `group nome { ... }` criam namespaces; `main` fica no escopo
   global.
+- `import a.b;` carrega `a/b.dj` ou todos os `.dj` de `a/b/`.
+- `new TcpSocket(...)`, `File(...)`, `TcpSocket(...)` e `Exception(...)` criam
+  os objetos embutidos documentados em [`biblioteca.md`](biblioteca.md).

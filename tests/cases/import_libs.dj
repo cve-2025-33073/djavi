@@ -1,0 +1,9 @@
+import std.stdio;
+import std.string;
+import std.string : moduloStringC;
+
+int main() {
+    writeln("pasta=", moduloStdioA(), moduloStdioB(), moduloStringC());
+    writeln("qualificado=", std.stdio.moduloStdioA());
+    return 0;
+}

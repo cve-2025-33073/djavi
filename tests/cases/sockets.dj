@@ -1,0 +1,15 @@
+int main() {
+    auto sock = new TcpSocket("127.0.0.1", 6663);
+    writeln(sock.host, ":", sock.port);
+    writeln(sock.connected);
+
+    try {
+        auto invalido = new TcpSocket("127.0.0.1", 0);
+        writeln("nao deveria chegar aqui");
+    } catch (Exception e) {
+        writeln("porta invalida: ", e.message);
+    }
+    sock.close();
+    writeln(sock.closed);
+    return 0;
+}

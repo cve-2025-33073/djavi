@@ -407,9 +407,21 @@ import m = lib.math;      // alias
 import lib.pacote.*;      // carrega os .dj da pasta lib/pacote
 ```
 
-A busca começa na pasta do arquivo que contém o `import` e depois usa a pasta
-atual. Módulos `std.*` e imports sem arquivo local são aceitos como módulos
-embutidos/opcionais.
+Cada ponto no nome do import representa uma pasta. O Djavi procura primeiro
+na pasta do arquivo que contém o `import`, depois na pasta atual, em
+`$DJAVI_LIBS` (quando definida), em `/usr/local/share/djavi/libs` e em
+`/usr/share/djavi/libs`. Se o caminho apontar para uma pasta, todos os
+arquivos `.dj` dentro dela são incorporados de uma vez:
+
+```d
+import minha.util;   // carrega minha/util/*.dj
+```
+
+Assim, `import std.stdio;` pode carregar
+`/usr/share/djavi/libs/std/stdio/*.dj`. Basta instalar os arquivos de extensão
+nessa pasta para que outros programas possam reutilizá-los sem copiar o
+código. Imports sem arquivo local correspondente continuam aceitos como
+módulos embutidos/opcionais.
 
 `system` executa um comando no sistema operacional e devolve a saída padrão
 como texto:
@@ -418,6 +430,101 @@ como texto:
 string saida = system("ls -la");
 writeln(saida);
 ```
+
+### Arquivos: `File` e `std.file`
+
+Operações de arquivo são embutidas e não precisam de `import`:
+
+```d
+auto arquivo = File("clientes.txt", "a");
+arquivo.writeln("Mark Zbikowski");
+arquivo.close();
+```
+
+Modos aceitos: `"r"`, `"w"`, `"a"`, `"r+"`, `"w+"`, `"a+"` e variantes com
+`"b"`. O objeto `File` oferece `writeln`, `write`, `readln`, `readText`,
+`read`, `eof`, `tell`, `seek`, `flush`, `isOpen` e `close`.
+
+Também há funções globais no estilo `std.file`:
+
+| Função | Uso |
+| --- | --- |
+| `exists`, `isFile`, `isDir` | Consultam o sistema de arquivos. |
+| `getSize` | Tamanho do arquivo em bytes. |
+| `readText`, `writeText`, `appendText` | Leem/escrevem texto inteiro. |
+| `remove`, `rename`, `copy` | Removem, renomeiam e copiam arquivos. |
+| `mkdir`, `mkdirRecurse`, `rmdir`, `rmdirRecurse` | Criam/removem pastas. |
+| `getcwd`, `chdir`, `tempDir` | Pasta atual e pasta temporária. |
+| `baseName`, `dirName`, `extension`, `absolutePath`, `isAbsolute` | Manipulam caminhos. |
+
+```d
+writeText("nomes.txt", "Ana\n");
+appendText("nomes.txt", "Bia\n");
+writeln(readText("nomes.txt").strip());
+writeln(exists("nomes.txt"));
+remove("nomes.txt");
+```
+
+### Sockets TCP: `TcpSocket`
+
+Sockets também são embutidos. Para enviar dados a um servidor:
+
+```d
+auto sock = new TcpSocket("exemplo.com", 6663);
+sock.connect();
+sock.send("Olá mundo");
+sock.close();
+```
+
+Para receber uma conexão, use host vazio. `receive()` espera a conexão, lê
+até o outro lado fechar e devolve o texto recebido:
+
+```d
+auto sock = new TcpSocket("", 6663);
+string recebido = sock.receive();
+writeln(recebido);
+sock.close();
+```
+
+Métodos: `connect`, `send`, `sendLine`, `receive`, `receiveLine`, `close`.
+Campos úteis: `host`, `port`, `connected` e `closed`. Veja
+[`docs/biblioteca.md`](docs/biblioteca.md) para o guia completo.
+
+### Tratamento de erros: `try` / `catch` / `finally`
+
+Erros de execução, arquivos, sockets, divisão por zero e falta de memória
+podem ser tratados com `try`/`catch`. Use `throw` para lançar uma exceção e
+`finally` para executar código de limpeza em qualquer saída do bloco:
+
+```d
+try {
+    if (arquivoInvalido)
+        throw new Exception("arquivo invalido");
+    writeln("trabalhando");
+} catch (Exception e) {
+    writeln("Erro: ", e.message);
+} finally {
+    sock.close();
+    writeln("limpeza concluida");
+}
+```
+
+O texto do erro fica em `e.message` (ou em `writeln(e)`). `finally` executa
+também quando o bloco termina com `return`, `break`, `continue` ou com uma
+exceção não capturada. Se o `finally` lançar outra exceção, ela substitui a
+anterior. Se a exceção não for capturada, o programa mostra a mensagem e
+termina com código diferente de zero. Apenas um `catch` por `try` e a classe
+embutida `Exception` são suportados.
+
+### Variáveis de ambiente
+
+```d
+string rota = environment.get("HOME");
+writeln(rota);
+```
+
+Também existem `environment.get(nome, padrao)`, `environment.has(nome)`,
+`environment.set(nome, valor)` e `environment.remove(nome)`.
 
 ### Operadores
 
@@ -435,6 +542,7 @@ Acesso: `obj.membro`, `vetor[indice]`
 
 - [Palavras reservadas e palavras-chave](docs/keywords.md)
 - [Gramática resumida](docs/grammar.md)
+- [Biblioteca embutida: arquivos, sockets, exceções e ambiente](docs/biblioteca.md)
 
 ## Exemplos
 
@@ -451,8 +559,9 @@ make test
 ```
 
 A suíte compila, executa e compara a saída de vários programas, testa imports
-entre arquivos, mensagens de erro, linkagem dinâmica/estática e confirma que
-o Djavi funciona mesmo sem `g++`/`clang++` disponíveis no `PATH`.
+locais e por pasta, arquivos, exceções, variáveis de ambiente, sockets
+(básico), mensagens de erro, linkagem dinâmica/estática e confirma que o
+Djavi funciona mesmo sem `g++`/`clang++` disponíveis no `PATH`.
 
 ## Estrutura do projeto
 
@@ -472,22 +581,23 @@ tests/            casos de teste e script de testes
 docs/             documentação da linguagem
 ```
 
-## Limitações desta versão (0.4.0)
+## Limitações desta versão (0.6.0)
 
 O Djavi já é útil e gera programas reais, mas ainda é um subconjunto. Ainda
 não existem, por exemplo:
 
-- classes, structs e templates;
-- enums e `mixin`;
-- arrays associativos;
-- exceções (`try`/`catch`/`throw`);
+- classes e structs definidos pelo usuário;
+- templates, enums, arrays associativos e `mixin`;
+- múltiplos `catch` e classes de exceção personalizadas;
+- herança, interfaces e polimorfismo;
 - ponteiros e gerenciamento manual de memória.
 
-O `import` já carrega arquivos `.dj` e seus módulos. As construções acima
-precisam ser implementadas no parser, no bytecode e na VM antes de poderem
-ser importadas. Elas serão adicionadas em fases, mantendo a filosofia:
-código-fonte simples, executáveis autocontidos quando desejado e
-portabilidade.
+`File`, `TcpSocket` e `Exception` são objetos embutidos implementados na VM,
+não classes genéricas da linguagem. O `import` já carrega arquivos `.dj` e
+pastas inteiras, mas as construções acima precisam ser implementadas no
+parser, no bytecode e na VM antes de poderem ser importadas. Elas serão
+adicionadas em fases, mantendo a filosofia: código-fonte simples,
+executáveis autocontidos quando desejado e portabilidade.
 
 ## Licença
 

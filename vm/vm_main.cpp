@@ -9,28 +9,43 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #ifndef _WIN32
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/types.h>
 #include <unistd.h>
 #define DJAVI_POPEN popen
 #define DJAVI_PCLOSE pclose
+#define DJAVI_SOCKET int
+#define DJAVI_INVALID_SOCKET (-1)
 #else
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #define DJAVI_POPEN _popen
 #define DJAVI_PCLOSE _pclose
+#define DJAVI_SOCKET SOCKET
+#define DJAVI_INVALID_SOCKET INVALID_SOCKET
 #endif
 
 namespace {
@@ -40,9 +55,40 @@ using djavi::bc::Op;
 struct Value;
 using Cell = std::shared_ptr<Value>;
 
+struct VmException : std::exception {
+    std::string message;
+    explicit VmException(std::string msg) : message(std::move(msg)) {}
+    const char* what() const noexcept override { return message.c_str(); }
+};
+
 struct Array {
     std::vector<Cell> items;
 };
+
+struct Object {
+    std::string type;
+    std::string message;
+    std::string path;
+    std::string mode;
+    std::string host;
+    std::int64_t port = 0;
+    std::shared_ptr<std::fstream> stream;
+    DJAVI_SOCKET fd = DJAVI_INVALID_SOCKET;
+    DJAVI_SOCKET listenFd = DJAVI_INVALID_SOCKET;
+    bool closed = false;
+
+    ~Object() {
+        if (stream) stream->close();
+#ifdef _WIN32
+        if (fd != DJAVI_INVALID_SOCKET) closesocket(fd);
+        if (listenFd != DJAVI_INVALID_SOCKET) closesocket(listenFd);
+#else
+        if (fd != DJAVI_INVALID_SOCKET) ::close(fd);
+        if (listenFd != DJAVI_INVALID_SOCKET) ::close(listenFd);
+#endif
+    }
+};
+using ObjectPtr = std::shared_ptr<Object>;
 
 struct Value {
     enum class Kind : std::uint8_t {
@@ -53,6 +99,7 @@ struct Value {
         Char,
         String,
         Array,
+        Object,
         Ref
     };
 
@@ -63,6 +110,7 @@ struct Value {
     std::uint32_t c = 0;
     std::string s;
     std::shared_ptr<Array> arr;
+    ObjectPtr obj;
     Cell ref;
 
     static Value null() { return Value{}; }
@@ -109,6 +157,13 @@ struct Value {
         return x;
     }
 
+    static Value object(ObjectPtr v) {
+        Value x;
+        x.kind = Kind::Object;
+        x.obj = std::move(v);
+        return x;
+    }
+
     static Value reference(Cell v) {
         Value x;
         x.kind = Kind::Ref;
@@ -120,8 +175,7 @@ struct Value {
 Cell makeCell(Value v) { return std::make_shared<Value>(std::move(v)); }
 
 [[noreturn]] void runtimeError(const std::string& msg) {
-    std::cerr << "Erro em tempo de execucao: " << msg << "\n";
-    std::exit(1);
+    throw VmException(msg);
 }
 
 const Value& deref(const Value& v) {
@@ -160,6 +214,7 @@ bool truthy(const Value& v) {
     case Value::Kind::Char: return r.c != 0;
     case Value::Kind::String: return !r.s.empty();
     case Value::Kind::Array: return r.arr && !r.arr->items.empty();
+    case Value::Kind::Object: return r.obj != nullptr;
     case Value::Kind::Ref: return false;
     }
     return false;
@@ -190,6 +245,16 @@ std::string toString(const Value& v) {
         }
         out += "]";
         return out;
+    }
+    case Value::Kind::Object: {
+        if (!r.obj) return "null";
+        if (r.obj->type == "Exception") return r.obj->message;
+        if (r.obj->type == "File")
+            return "File(" + r.obj->path + ")";
+        if (r.obj->type == "TcpSocket")
+            return "TcpSocket(" + r.obj->host + ":" +
+                   std::to_string(r.obj->port) + ")";
+        return r.obj->type;
     }
     case Value::Kind::Ref: return toString(*r.ref);
     }
@@ -251,6 +316,8 @@ bool equalValues(const Value& a, const Value& b) {
     if (x.kind == Value::Kind::Null && y.kind == Value::Kind::Null) return true;
     if (x.kind == Value::Kind::Array && y.kind == Value::Kind::Array)
         return x.arr == y.arr;
+    if (x.kind == Value::Kind::Object && y.kind == Value::Kind::Object)
+        return x.obj == y.obj;
     return false;
 }
 
@@ -435,6 +502,565 @@ std::string cpuName() {
 #endif
 }
 
+
+namespace fs = std::filesystem;
+
+void checkArgs(const std::vector<Value>& args, std::size_t minCount,
+               std::size_t maxCount, const std::string& name) {
+    if (args.size() < minCount || args.size() > maxCount)
+        runtimeError("o metodo/funcao '" + name + "' espera entre " +
+                     std::to_string(minCount) + " e " +
+                     std::to_string(maxCount) + " argumento(s)");
+}
+
+std::string argString(const std::vector<Value>& args, std::size_t i,
+                      const std::string& name) {
+    if (i >= args.size()) runtimeError("faltou argumento para '" + name + "'");
+    return toString(args[i]);
+}
+
+std::int64_t argInt(const std::vector<Value>& args, std::size_t i,
+                    const std::string& name) {
+    if (i >= args.size()) runtimeError("faltou argumento para '" + name + "'");
+    return asInt(args[i]);
+}
+
+Object& requireObject(const Value& v, const std::string& expected) {
+    const Value& r = deref(v);
+    if (r.kind != Value::Kind::Object || !r.obj)
+        runtimeError("'" + expected + "' precisa ser um objeto " + expected);
+    return *r.obj;
+}
+
+std::string readWholeFile(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        runtimeError("nao consegui abrir o arquivo '" + path + "' para leitura");
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    if (!in && !in.eof())
+        runtimeError("falha ao ler o arquivo '" + path + "'");
+    return ss.str();
+}
+
+void writeWholeFile(const std::string& path, const std::string& data,
+                    bool append) {
+    std::ios::openmode mode = std::ios::binary | std::ios::out;
+    mode |= append ? std::ios::app : std::ios::trunc;
+    std::ofstream out(path, mode);
+    if (!out)
+        runtimeError("nao consegui abrir o arquivo '" + path + "' para escrita");
+    out.write(data.data(), static_cast<std::streamsize>(data.size()));
+    if (!out)
+        runtimeError("falha ao escrever no arquivo '" + path + "'");
+}
+
+ObjectPtr makeException(const std::string& message) {
+    auto obj = std::make_shared<Object>();
+    obj->type = "Exception";
+    obj->message = message;
+    return obj;
+}
+
+Value makeObject(const std::string& name, const std::vector<Value>& args) {
+    auto obj = std::make_shared<Object>();
+    obj->type = name;
+
+    if (name == "Exception") {
+        if (!args.empty()) obj->message = toString(args[0]);
+        return Value::object(std::move(obj));
+    }
+
+    if (name == "File") {
+        checkArgs(args, 1, 2, "File");
+        obj->path = argString(args, 0, "File");
+        obj->mode = args.size() >= 2 ? argString(args, 1, "File") : "r";
+        if (obj->mode.empty()) obj->mode = "r";
+
+        std::ios::openmode mode = std::ios::in;
+        char first = obj->mode[0];
+        if (first == 'w') mode = std::ios::out | std::ios::trunc;
+        else if (first == 'a') mode = std::ios::out | std::ios::app;
+        else mode = std::ios::in;
+        if (obj->mode.find('+') != std::string::npos)
+            mode |= std::ios::in | std::ios::out;
+        if (obj->mode.find('b') != std::string::npos)
+            mode |= std::ios::binary;
+
+        obj->stream = std::make_shared<std::fstream>(obj->path, mode);
+        if (!obj->stream->is_open())
+            runtimeError("nao consegui abrir o arquivo '" + obj->path +
+                         "' no modo '" + obj->mode + "'");
+        obj->closed = false;
+        return Value::object(std::move(obj));
+    }
+
+    if (name == "TcpSocket") {
+        checkArgs(args, 2, 2, "TcpSocket");
+        obj->host = argString(args, 0, "TcpSocket");
+        obj->port = argInt(args, 1, "TcpSocket");
+        if (obj->port < 1 || obj->port > 65535)
+            runtimeError("porta TCP invalida: " + std::to_string(obj->port));
+        return Value::object(std::move(obj));
+    }
+
+    runtimeError("a classe '" + name + "' ainda nao foi implementada");
+}
+
+void closeObject(Object& obj) {
+    if (obj.stream) obj.stream->close();
+#ifdef _WIN32
+    if (obj.fd != DJAVI_INVALID_SOCKET) closesocket(obj.fd);
+    if (obj.listenFd != DJAVI_INVALID_SOCKET) closesocket(obj.listenFd);
+#else
+    if (obj.fd != DJAVI_INVALID_SOCKET) ::close(obj.fd);
+    if (obj.listenFd != DJAVI_INVALID_SOCKET) ::close(obj.listenFd);
+#endif
+    obj.fd = DJAVI_INVALID_SOCKET;
+    obj.listenFd = DJAVI_INVALID_SOCKET;
+    obj.closed = true;
+}
+
+void ensureOpenStream(Object& obj) {
+    if (!obj.stream || !obj.stream->is_open() || obj.closed)
+        runtimeError("o arquivo '" + obj.path + "' ja esta fechado");
+}
+
+void ensureNetwork() {
+#ifdef _WIN32
+    static bool started = false;
+    if (!started) {
+        WSADATA wsa;
+        if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
+            runtimeError("nao consegui iniciar o suporte a sockets no Windows");
+        started = true;
+    }
+#endif
+}
+
+bool socketInterrupted() {
+#ifdef _WIN32
+    return WSAGetLastError() == WSAEINTR;
+#else
+    return errno == EINTR;
+#endif
+}
+
+std::string socketErrorText() {
+#ifdef _WIN32
+    return "codigo " + std::to_string(WSAGetLastError());
+#else
+    return std::strerror(errno);
+#endif
+}
+
+void setupListener(Object& obj) {
+    ensureNetwork();
+    DJAVI_SOCKET s = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (s == DJAVI_INVALID_SOCKET)
+        runtimeError("nao consegui criar o socket TCP: " + socketErrorText());
+
+    int yes = 1;
+#ifdef _WIN32
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR,
+               reinterpret_cast<const char*>(&yes), sizeof(yes));
+#else
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+#endif
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = htons(static_cast<unsigned short>(obj.port));
+
+    if (::bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+        int e = errno;
+#ifdef _WIN32
+        closesocket(s);
+#else
+        ::close(s);
+#endif
+        runtimeError("nao consegui escutar na porta " +
+                     std::to_string(obj.port) + ": " +
+                     (e ? std::strerror(e) : socketErrorText()));
+    }
+    if (::listen(s, 4) != 0) {
+#ifdef _WIN32
+        closesocket(s);
+#else
+        ::close(s);
+#endif
+        runtimeError("nao consegui colocar o socket em modo de escuta: " +
+                     socketErrorText());
+    }
+    obj.listenFd = s;
+    obj.closed = false;
+}
+
+void connectObject(Object& obj) {
+    if (obj.fd != DJAVI_INVALID_SOCKET) return;
+    if (obj.host.empty()) {
+        if (obj.listenFd == DJAVI_INVALID_SOCKET) setupListener(obj);
+        return;
+    }
+
+    ensureNetwork();
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* found = nullptr;
+    std::string port = std::to_string(obj.port);
+    int rc = getaddrinfo(obj.host.c_str(), port.c_str(), &hints, &found);
+    if (rc != 0)
+        runtimeError("nao consegui resolver o host '" + obj.host + "': " +
+                     gai_strerror(rc));
+
+    for (addrinfo* p = found; p; p = p->ai_next) {
+        DJAVI_SOCKET s = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (s == DJAVI_INVALID_SOCKET) continue;
+        if (::connect(s, p->ai_addr, static_cast<int>(p->ai_addrlen)) == 0) {
+            obj.fd = s;
+            obj.closed = false;
+            break;
+        }
+#ifdef _WIN32
+        closesocket(s);
+#else
+        ::close(s);
+#endif
+    }
+    freeaddrinfo(found);
+    if (obj.fd == DJAVI_INVALID_SOCKET)
+        runtimeError("nao consegui conectar em '" + obj.host + ":" +
+                     std::to_string(obj.port) + "': " + socketErrorText());
+}
+
+void acceptClient(Object& obj) {
+    if (obj.listenFd == DJAVI_INVALID_SOCKET) setupListener(obj);
+    DJAVI_SOCKET c = ::accept(obj.listenFd, nullptr, nullptr);
+    if (c == DJAVI_INVALID_SOCKET)
+        runtimeError("falha ao aceitar conexao na porta " +
+                     std::to_string(obj.port) + ": " + socketErrorText());
+    obj.fd = c;
+    obj.closed = false;
+}
+
+void sendText(Object& obj, const std::string& text) {
+    if (obj.fd == DJAVI_INVALID_SOCKET) {
+        if (obj.host.empty()) {
+            if (obj.listenFd == DJAVI_INVALID_SOCKET) setupListener(obj);
+            runtimeError("nenhum cliente conectado para enviar dados");
+        }
+        connectObject(obj);
+    }
+    const char* p = text.data();
+    std::size_t left = text.size();
+    while (left > 0) {
+        int chunk = static_cast<int>(std::min<std::size_t>(left, 1 << 20));
+        int n = static_cast<int>(::send(obj.fd, p, chunk, 0));
+        if (n <= 0) {
+            if (n < 0 && socketInterrupted()) continue;
+            runtimeError("falha ao enviar dados pelo socket: " +
+                         socketErrorText());
+        }
+        p += n;
+        left -= static_cast<std::size_t>(n);
+    }
+}
+
+std::string receiveText(Object& obj, bool oneLine) {
+    if (obj.host.empty() && obj.fd == DJAVI_INVALID_SOCKET) acceptClient(obj);
+    if (obj.fd == DJAVI_INVALID_SOCKET) connectObject(obj);
+
+    std::string out;
+    char buf[4096];
+    for (;;) {
+        int n = static_cast<int>(::recv(obj.fd, buf, sizeof(buf), 0));
+        if (n > 0) {
+            if (oneLine) {
+                for (int i = 0; i < n; ++i) {
+                    if (buf[i] == '\n') return out;
+                    out.push_back(buf[i]);
+                }
+            } else {
+                out.append(buf, static_cast<std::size_t>(n));
+            }
+        } else if (n == 0) {
+            break;
+        } else if (socketInterrupted()) {
+            continue;
+        } else {
+            runtimeError("falha ao receber dados pelo socket: " +
+                         socketErrorText());
+        }
+    }
+    return out;
+}
+
+Value invokeObject(const Value& receiver, const std::string& method,
+                   const std::vector<Value>& args) {
+    Object& obj = requireObject(receiver, "objeto");
+
+    if (obj.type == "File") {
+        ensureOpenStream(obj);
+        if (method == "writeln" || method == "write") {
+            for (const auto& a : args) *obj.stream << toString(a);
+            if (method == "writeln") *obj.stream << '\n';
+            if (!*obj.stream)
+                runtimeError("falha ao escrever no arquivo '" + obj.path + "'");
+            obj.stream->flush();
+            return Value::null();
+        }
+        if (method == "close") {
+            closeObject(obj);
+            return Value::null();
+        }
+        if (method == "flush") {
+            obj.stream->flush();
+            return Value::null();
+        }
+        if (method == "readln") {
+            std::string line;
+            if (std::getline(*obj.stream, line)) line += '\n';
+            return Value::string(std::move(line));
+        }
+        if (method == "readText" || method == "read") {
+            std::ostringstream ss;
+            ss << obj.stream->rdbuf();
+            return Value::string(ss.str());
+        }
+        if (method == "eof")
+            return Value::boolean(obj.stream->eof());
+        if (method == "tell")
+            return Value::integer(static_cast<std::int64_t>(obj.stream->tellg()));
+        if (method == "seek") {
+            checkArgs(args, 1, 1, "seek");
+            obj.stream->clear();
+            obj.stream->seekg(static_cast<std::streamoff>(argInt(args, 0, "seek")));
+            return Value::null();
+        }
+        if (method == "isOpen" || method == "is_open")
+            return Value::boolean(obj.stream->is_open());
+        runtimeError("o metodo '." + method + "()' nao existe em File");
+    }
+
+    if (obj.type == "TcpSocket") {
+        if (method == "connect") {
+            connectObject(obj);
+            return Value::null();
+        }
+        if (method == "send") {
+            checkArgs(args, 1, 1, "send");
+            sendText(obj, argString(args, 0, "send"));
+            return Value::null();
+        }
+        if (method == "sendLine") {
+            checkArgs(args, 1, 1, "sendLine");
+            sendText(obj, argString(args, 0, "sendLine") + "\n");
+            return Value::null();
+        }
+        if (method == "receive")
+            return Value::string(receiveText(obj, false));
+        if (method == "receiveLine")
+            return Value::string(receiveText(obj, true));
+        if (method == "close") {
+            closeObject(obj);
+            return Value::null();
+        }
+        runtimeError("o metodo '." + method + "()' nao existe em TcpSocket");
+    }
+
+    if (obj.type == "Exception")
+        runtimeError("Exception nao tem o metodo '." + method + "()'");
+
+    runtimeError("o tipo '" + obj.type + "' nao tem o metodo '." + method +
+                 "()'");
+}
+
+Value objectField(const Value& receiver, const std::string& field) {
+    Object& obj = requireObject(receiver, "objeto");
+    if (field == "message") return Value::string(obj.message);
+    if (field == "name" || field == "path") return Value::string(obj.path);
+    if (field == "mode") return Value::string(obj.mode);
+    if (field == "closed") return Value::boolean(obj.closed);
+    if (field == "connected")
+        return Value::boolean(obj.fd != DJAVI_INVALID_SOCKET);
+    if (field == "host") return Value::string(obj.host);
+    if (field == "port") return Value::integer(obj.port);
+    if (obj.type == "File" && (field == "isOpen" || field == "is_open"))
+        return Value::boolean(obj.stream && obj.stream->is_open() &&
+                              !obj.closed);
+    if (obj.type == "File" && field == "size") {
+        std::error_code ec;
+        auto n = fs::file_size(obj.path, ec);
+        if (ec) runtimeError("nao consegui obter o tamanho de '" +
+                             obj.path + "'");
+        return Value::integer(static_cast<std::int64_t>(n));
+    }
+    runtimeError("o campo '." + field + "' nao existe em " + obj.type);
+}
+
+Value nativeCall(const std::string& name, const std::vector<Value>& args) {
+    if (name == "environment.get") {
+        checkArgs(args, 1, 2, "environment.get");
+        std::string key = argString(args, 0, "environment.get");
+        const char* v = std::getenv(key.c_str());
+        if (v) return Value::string(v);
+        return Value::string(args.size() == 2 ? argString(args, 1, "environment.get")
+                                              : "");
+    }
+    if (name == "environment.has") {
+        checkArgs(args, 1, 1, "environment.has");
+        return Value::boolean(
+            std::getenv(argString(args, 0, "environment.has").c_str()) != nullptr);
+    }
+    if (name == "environment.set") {
+        checkArgs(args, 2, 2, "environment.set");
+        std::string key = argString(args, 0, "environment.set");
+        std::string value = argString(args, 1, "environment.set");
+#ifdef _WIN32
+        if (_putenv_s(key.c_str(), value.c_str()) != 0)
+            runtimeError("nao consegui definir a variavel de ambiente '" + key + "'");
+#else
+        if (setenv(key.c_str(), value.c_str(), 1) != 0)
+            runtimeError("nao consegui definir a variavel de ambiente '" + key + "'");
+#endif
+        return Value::null();
+    }
+    if (name == "environment.remove") {
+        checkArgs(args, 1, 1, "environment.remove");
+        std::string key = argString(args, 0, "environment.remove");
+#ifdef _WIN32
+        _putenv_s(key.c_str(), "");
+#else
+        unsetenv(key.c_str());
+#endif
+        return Value::null();
+    }
+
+    if (name == "exists") {
+        checkArgs(args, 1, 1, "exists");
+        std::error_code ec;
+        return Value::boolean(fs::exists(argString(args, 0, "exists"), ec));
+    }
+    if (name == "isFile") {
+        checkArgs(args, 1, 1, "isFile");
+        std::error_code ec;
+        return Value::boolean(fs::is_regular_file(argString(args, 0, "isFile"), ec));
+    }
+    if (name == "isDir") {
+        checkArgs(args, 1, 1, "isDir");
+        std::error_code ec;
+        return Value::boolean(fs::is_directory(argString(args, 0, "isDir"), ec));
+    }
+    if (name == "getSize") {
+        checkArgs(args, 1, 1, "getSize");
+        std::error_code ec;
+        auto n = fs::file_size(argString(args, 0, "getSize"), ec);
+        if (ec) runtimeError("nao consegui obter o tamanho de '" +
+                             argString(args, 0, "getSize") + "'");
+        return Value::integer(static_cast<std::int64_t>(n));
+    }
+    if (name == "readText" || name == "std.file.read") {
+        checkArgs(args, 1, 1, "readText");
+        return Value::string(readWholeFile(argString(args, 0, "readText")));
+    }
+    if (name == "writeText" || name == "std.file.write") {
+        checkArgs(args, 2, 2, "writeText");
+        writeWholeFile(argString(args, 0, "writeText"),
+                       argString(args, 1, "writeText"), false);
+        return Value::null();
+    }
+    if (name == "appendText") {
+        checkArgs(args, 2, 2, "appendText");
+        writeWholeFile(argString(args, 0, "appendText"),
+                       argString(args, 1, "appendText"), true);
+        return Value::null();
+    }
+    if (name == "remove") {
+        checkArgs(args, 1, 1, "remove");
+        std::error_code ec;
+        return Value::boolean(fs::remove(argString(args, 0, "remove"), ec));
+    }
+    if (name == "rename") {
+        checkArgs(args, 2, 2, "rename");
+        std::error_code ec;
+        fs::rename(argString(args, 0, "rename"), argString(args, 1, "rename"), ec);
+        return Value::boolean(!ec);
+    }
+    if (name == "copy") {
+        checkArgs(args, 2, 2, "copy");
+        std::error_code ec;
+        fs::copy_file(argString(args, 0, "copy"), argString(args, 1, "copy"),
+                      fs::copy_options::overwrite_existing, ec);
+        return Value::boolean(!ec);
+    }
+    if (name == "mkdir") {
+        checkArgs(args, 1, 1, "mkdir");
+        std::error_code ec;
+        return Value::boolean(fs::create_directory(argString(args, 0, "mkdir"), ec));
+    }
+    if (name == "mkdirRecurse") {
+        checkArgs(args, 1, 1, "mkdirRecurse");
+        std::error_code ec;
+        return Value::boolean(fs::create_directories(
+            argString(args, 0, "mkdirRecurse"), ec) || !ec);
+    }
+    if (name == "rmdir") {
+        checkArgs(args, 1, 1, "rmdir");
+        std::error_code ec;
+        return Value::boolean(fs::remove(argString(args, 0, "rmdir"), ec));
+    }
+    if (name == "rmdirRecurse") {
+        checkArgs(args, 1, 1, "rmdirRecurse");
+        std::error_code ec;
+        return Value::boolean(fs::remove_all(argString(args, 0, "rmdirRecurse"), ec) > 0);
+    }
+    if (name == "getcwd") {
+        checkArgs(args, 0, 0, "getcwd");
+        std::error_code ec;
+        auto p = fs::current_path(ec);
+        if (ec) runtimeError("nao consegui obter a pasta atual");
+        return Value::string(p.string());
+    }
+    if (name == "chdir") {
+        checkArgs(args, 1, 1, "chdir");
+        std::error_code ec;
+        fs::current_path(argString(args, 0, "chdir"), ec);
+        return Value::boolean(!ec);
+    }
+    if (name == "tempDir") {
+        checkArgs(args, 0, 0, "tempDir");
+        std::error_code ec;
+        auto p = fs::temp_directory_path(ec);
+        return Value::string(ec ? std::string("/tmp") : p.string());
+    }
+    if (name == "baseName") {
+        checkArgs(args, 1, 1, "baseName");
+        return Value::string(fs::path(argString(args, 0, "baseName")).filename().string());
+    }
+    if (name == "dirName") {
+        checkArgs(args, 1, 1, "dirName");
+        return Value::string(fs::path(argString(args, 0, "dirName")).parent_path().string());
+    }
+    if (name == "extension") {
+        checkArgs(args, 1, 1, "extension");
+        return Value::string(fs::path(argString(args, 0, "extension")).extension().string());
+    }
+    if (name == "absolutePath") {
+        checkArgs(args, 1, 1, "absolutePath");
+        std::error_code ec;
+        auto p = fs::absolute(argString(args, 0, "absolutePath"), ec);
+        return Value::string(ec ? argString(args, 0, "absolutePath") : p.string());
+    }
+    if (name == "isAbsolute") {
+        checkArgs(args, 1, 1, "isAbsolute");
+        return Value::boolean(fs::path(argString(args, 0, "isAbsolute")).is_absolute());
+    }
+
+    runtimeError("funcao nativa desconhecida: " + name);
+}
+
 class VM {
 public:
     int run(const djavi::bc::Program& program, int argc, char** argv) {
@@ -471,10 +1097,17 @@ private:
         std::vector<Cell> slots;
     };
 
+    struct Handler {
+        std::size_t frameIndex = 0;
+        std::size_t stackBase = 0;
+        std::size_t catchPc = 0;
+    };
+
     const djavi::bc::Program* program_ = nullptr;
     std::vector<Cell> globals_;
     std::vector<Value> stack_;
     std::vector<Frame> frames_;
+    std::vector<Handler> handlers_;
 
     Value pop() {
         if (stack_.empty()) runtimeError("pilha vazia");
@@ -491,6 +1124,8 @@ private:
         const auto& fn = program_->functions[id];
         if (args.size() > fn.paramCount)
             runtimeError("argumentos demais para a funcao '" + fn.name + "'");
+        if (frames_.size() >= 4096)
+            runtimeError("estouro de pilha: ha chamadas demais em andamento");
 
         Frame fr;
         fr.funcIndex = id;
@@ -517,6 +1152,12 @@ private:
 
     void doReturn() {
         Value v = pop();
+        if (!frames_.empty()) {
+            std::size_t current = frames_.size() - 1;
+            while (!handlers_.empty() &&
+                   handlers_.back().frameIndex >= current)
+                handlers_.pop_back();
+        }
         Frame fr = frames_.back();
         frames_.pop_back();
         if (stack_.size() > fr.stackBase) stack_.resize(fr.stackBase);
@@ -572,7 +1213,34 @@ private:
         return v;
     }
 
+    void recover(const std::string& message) {
+        if (handlers_.empty()) throw VmException(message);
+        Handler h = handlers_.back();
+        handlers_.pop_back();
+        while (!handlers_.empty() &&
+               handlers_.back().frameIndex > h.frameIndex)
+            handlers_.pop_back();
+        if (h.frameIndex >= frames_.size()) throw VmException(message);
+        frames_.resize(h.frameIndex + 1);
+        if (stack_.size() > h.stackBase) stack_.resize(h.stackBase);
+        Frame& f = frames_.back();
+        f.pc = h.catchPc;
+        push(Value::object(makeException(message)));
+    }
+
     void step() {
+        try {
+            dispatch();
+        } catch (const VmException& e) {
+            recover(e.message);
+        } catch (const std::bad_alloc&) {
+            recover("memoria insuficiente");
+        } catch (const std::exception& e) {
+            recover(e.what());
+        }
+    }
+
+    void dispatch() {
         if (frames_.empty()) return;
         Frame& f = frames_.back();
         const auto& fn = program_->functions[f.funcIndex];
@@ -901,6 +1569,70 @@ private:
             push(Value::string(chompCopy(toString(v))));
             break;
         }
+        case Op::NewObject: {
+            std::uint32_t nameIdx = readU32(code, f.pc);
+            std::uint32_t argc = readU32(code, f.pc);
+            if (nameIdx >= program_->strings.size())
+                runtimeError("classe invalida no bytecode");
+            std::vector<Value> args(argc);
+            for (std::uint32_t i = 0; i < argc; ++i)
+                args[argc - 1 - i] = pop();
+            push(makeObject(program_->strings[nameIdx], args));
+            break;
+        }
+        case Op::Invoke: {
+            std::uint32_t nameIdx = readU32(code, f.pc);
+            std::uint32_t argc = readU32(code, f.pc);
+            if (nameIdx >= program_->strings.size())
+                runtimeError("metodo invalido no bytecode");
+            std::vector<Value> args(argc);
+            for (std::uint32_t i = 0; i < argc; ++i)
+                args[argc - 1 - i] = pop();
+            Value receiver = pop();
+            push(invokeObject(receiver, program_->strings[nameIdx], args));
+            break;
+        }
+        case Op::ObjectField: {
+            std::uint32_t nameIdx = readU32(code, f.pc);
+            if (nameIdx >= program_->strings.size())
+                runtimeError("campo invalido no bytecode");
+            Value receiver = pop();
+            push(objectField(receiver, program_->strings[nameIdx]));
+            break;
+        }
+        case Op::NativeCall: {
+            std::uint32_t nameIdx = readU32(code, f.pc);
+            std::uint32_t argc = readU32(code, f.pc);
+            if (nameIdx >= program_->strings.size())
+                runtimeError("funcao nativa invalida no bytecode");
+            std::vector<Value> args(argc);
+            for (std::uint32_t i = 0; i < argc; ++i)
+                args[argc - 1 - i] = pop();
+            push(nativeCall(program_->strings[nameIdx], args));
+            break;
+        }
+        case Op::TryBegin: {
+            std::int32_t target = readI32(code, f.pc);
+            if (target < 0 || static_cast<std::size_t>(target) > code.size())
+                runtimeError("alvo de catch invalido no bytecode");
+            Handler h;
+            h.frameIndex = frames_.size() - 1;
+            h.stackBase = stack_.size();
+            h.catchPc = static_cast<std::size_t>(target);
+            handlers_.push_back(h);
+            break;
+        }
+        case Op::TryEnd:
+            if (!handlers_.empty()) handlers_.pop_back();
+            break;
+        case Op::Throw: {
+            Value v = pop();
+            const Value& r = deref(v);
+            if (r.kind == Value::Kind::Object && r.obj &&
+                r.obj->type == "Exception")
+                throw VmException(r.obj->message);
+            runtimeError("'throw' espera um objeto Exception");
+        }
         }
     }
 };
@@ -971,6 +1703,9 @@ int main(int argc, char** argv) {
             static_cast<std::size_t>(footer.size));
         VM vm;
         return vm.run(program, argc, argv);
+    } catch (const VmException& e) {
+        std::cerr << "Erro em tempo de execucao: " << e.message << "\n";
+        return 1;
     } catch (const std::exception& e) {
         std::cerr << "Erro: " << e.what() << "\n";
         return 1;

@@ -99,6 +99,14 @@ enum class Op : std::uint8_t {
     StringToLower,
     StringToUpper,
     StringChomp,
+
+    NewObject,
+    Invoke,
+    ObjectField,
+    NativeCall,
+    TryBegin,
+    TryEnd,
+    Throw,
 };
 
 struct FunctionInfo {

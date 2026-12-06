@@ -117,7 +117,9 @@ bool Parser::looksLikeVarDecl() const {
         first == "break" || first == "continue" || first == "nops" ||
         first == "group" || first == "global" || first == "do" ||
         first == "switch" || first == "case" || first == "default" ||
-        first == "import" || first == "module")
+        first == "import" || first == "module" || first == "new" ||
+        first == "try" || first == "catch" || first == "finally" ||
+        first == "throw")
         return false;
 
     ++i;
@@ -455,6 +457,45 @@ StmtPtr Parser::parseSwitch() {
     return s;
 }
 
+StmtPtr Parser::parseTry() {
+    auto s = std::make_unique<TryCatchStmt>();
+    s->line = cur().line;
+    s->col = cur().col;
+    match("try");
+    s->tryBody = parseBlock();
+
+    if (match("catch")) {
+        expect("(", "esperava '(' depois de 'catch'");
+        Type et = parseType();
+        s->errorType = et.base;
+        s->errorName =
+            expectIdent("esperava o nome da variavel de erro no 'catch'");
+        expect(")", "esperava ')' depois da variavel de erro do 'catch'");
+        s->catchBody = parseBlock();
+    }
+
+    if (match("finally")) s->finallyBody = parseBlock();
+
+    if (!s->catchBody && !s->finallyBody)
+        fail("esperava 'catch' ou 'finally' depois do bloco do 'try'",
+             "Use try { ... } catch (Exception e) { ... } ou "
+             "try { ... } finally { ... }.");
+    return s;
+}
+
+StmtPtr Parser::parseThrow() {
+    auto s = std::make_unique<ThrowStmt>();
+    s->line = cur().line;
+    s->col = cur().col;
+    match("throw");
+    if (check(";"))
+        fail("esperava uma excecao depois de 'throw'",
+             "Exemplo: throw new Exception(\"falhou\");");
+    s->value = parseExpression();
+    expect(";", "esperava ';' depois da excecao do 'throw'");
+    return s;
+}
+
 StmtPtr Parser::parseReturn() {
     auto s = std::make_unique<ReturnStmt>();
     s->line = cur().line;
@@ -481,6 +522,8 @@ StmtPtr Parser::parseStatement() {
     if (check("foreach")) return parseForeach();
     if (check("do")) return parseDoWhile();
     if (check("switch")) return parseSwitch();
+    if (check("try")) return parseTry();
+    if (check("throw")) return parseThrow();
     if (check("return")) return parseReturn();
 
     if (match("break")) {
@@ -700,6 +743,18 @@ ExprPtr Parser::parsePrimary() {
             auto e = std::make_unique<NullLit>();
             e->line = t.line;
             e->col = t.col;
+            return e;
+        }
+        if (s == "new") {
+            auto e = std::make_unique<NewExpr>();
+            e->line = t.line;
+            e->col = t.col;
+            e->typeName = expectIdent("esperava o nome da classe depois de 'new'");
+            while (match(".")) {
+                e->typeName += ".";
+                e->typeName += expectIdent("esperava um nome depois do '.'");
+            }
+            e->args = parseArguments();
             return e;
         }
         if (s == "__time__" || s == "__os__" || s == "__cpu__" ||

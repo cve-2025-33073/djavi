@@ -13,13 +13,13 @@ setlocal
 if not exist build mkdir build
 
 echo [1/4] Compilando as maquinas virtuais Djavi...
-g++ -std=c++17 -O2 -Wall -Wextra -Isrc vm\vm_main.cpp -o build\djavi-vm.exe
+g++ -std=c++17 -O2 -Wall -Wextra -Isrc vm\vm_main.cpp -o build\djavi-vm.exe -lws2_32
 if errorlevel 1 (
     echo.
     echo Falha ao compilar a maquina virtual dinamica.
     exit /b 1
 )
-g++ -std=c++17 -O2 -Wall -Wextra -Isrc vm\vm_main.cpp -o build\djavi-vm-static.exe -static
+g++ -std=c++17 -O2 -Wall -Wextra -Isrc vm\vm_main.cpp -o build\djavi-vm-static.exe -static -lws2_32
 if errorlevel 1 (
     echo.
     echo Falha ao compilar a maquina virtual estatica.

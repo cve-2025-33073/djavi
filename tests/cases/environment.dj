@@ -1,0 +1,9 @@
+int main() {
+    environment.set("DJAVI_TESTE_AMBIENTE", "42");
+    writeln(environment.get("DJAVI_TESTE_AMBIENTE"));
+    writeln(environment.has("DJAVI_TESTE_AMBIENTE"));
+    writeln(environment.get("DJAVI_NAO_EXISTE_XYZ", "padrao"));
+    environment.remove("DJAVI_TESTE_AMBIENTE");
+    writeln(environment.has("DJAVI_TESTE_AMBIENTE"));
+    return 0;
+}

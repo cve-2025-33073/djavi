@@ -1,0 +1,77 @@
+int retorna() {
+    try {
+        writeln("ret try");
+        return 10;
+    } finally {
+        writeln("ret finally");
+    }
+}
+
+int retorno_finally() {
+    try {
+        throw new Exception("nao deve aparecer");
+    } finally {
+        return 42;
+    }
+}
+
+int sobrepoe_retorno() {
+    try {
+        return 7;
+    } finally {
+        throw new Exception("final substituiu retorno");
+    }
+}
+
+int main() {
+    try {
+        throw new Exception("falha proposital");
+    } catch (Exception e) {
+        writeln("pegou: ", e.message);
+    } finally {
+        writeln("finally simples");
+    }
+
+    writeln(retorna());
+    writeln(retorno_finally());
+
+    for (int i = 0; i < 3; i++) {
+        try {
+            if (i == 0) {
+                writeln("continue");
+                continue;
+            }
+            writeln("body ", i);
+        } finally {
+            writeln("finally loop ", i);
+        }
+    }
+
+    for (int i = 0; i < 2; i++) {
+        try {
+            writeln("break ", i);
+            break;
+        } finally {
+            writeln("finally break ", i);
+        }
+    }
+
+    try {
+        writeln(sobrepoe_retorno());
+    } catch (Exception e) {
+        writeln("sobreposto: ", e.message);
+    }
+
+    try {
+        try {
+            throw new Exception("inner");
+        } finally {
+            writeln("inner finally");
+        }
+    } catch (Exception e) {
+        writeln("outer catch: ", e.message);
+    } finally {
+        writeln("outer finally");
+    }
+    return 0;
+}

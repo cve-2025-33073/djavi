@@ -142,6 +142,71 @@ std::string joinName(const std::string& prefix, const std::string& name) {
     return prefix + "." + name;
 }
 
+bool isBuiltinObjectName(const std::string& name) {
+    return name == "File" || name == "TcpSocket" || name == "Exception";
+}
+
+bool isObjectFieldName(const std::string& name) {
+    static const char* fields[] = {
+        "message", "name", "path", "mode", "closed", "isOpen", "size",
+        "host", "port", "connected", nullptr};
+    for (int i = 0; fields[i]; ++i)
+        if (name == fields[i]) return true;
+    return false;
+}
+
+bool nativeCallName(const std::string& name, std::string& native) {
+    static const char* fileFuncs[] = {
+        "exists", "isFile", "isDir", "getSize", "readText", "writeText",
+        "appendText", "remove", "rename", "copy", "mkdir", "mkdirRecurse",
+        "rmdir", "rmdirRecurse", "getcwd", "chdir", "tempDir", "baseName",
+        "dirName", "extension", "absolutePath", "isAbsolute", nullptr};
+
+    std::string simple = name;
+    std::string prefix;
+    std::size_t dot = name.rfind('.');
+    if (dot != std::string::npos) {
+        simple = name.substr(dot + 1);
+        prefix = name.substr(0, dot);
+    }
+
+    bool qualifiedFile = prefix == "std.file" || prefix == "file";
+    bool bare = prefix.empty();
+    for (int i = 0; fileFuncs[i]; ++i) {
+        if ((bare || qualifiedFile) && simple == fileFuncs[i]) {
+            native = simple;
+            return true;
+        }
+    }
+
+    if (name == "environment.get" || name == "getenv") {
+        native = "environment.get";
+        return true;
+    }
+    if (name == "environment.has" || name == "hasenv") {
+        native = "environment.has";
+        return true;
+    }
+    if (name == "environment.set" || name == "setenv") {
+        native = "environment.set";
+        return true;
+    }
+    if (name == "environment.remove" || name == "unsetenv") {
+        native = "environment.remove";
+        return true;
+    }
+
+    if (name == "std.file.read" || name == "file.read") {
+        native = "std.file.read";
+        return true;
+    }
+    if (name == "std.file.write" || name == "file.write") {
+        native = "std.file.write";
+        return true;
+    }
+    return false;
+}
+
 } // namespace
 
 class FnCompiler {
@@ -168,6 +233,16 @@ private:
     std::vector<std::unordered_map<std::string, std::uint32_t>> scopes_;
     std::vector<std::uint32_t> breakTargets_;
     std::vector<std::uint32_t> continueTargets_;
+    std::vector<std::size_t> breakHandlerDepths_;
+    std::vector<std::size_t> continueHandlerDepths_;
+
+    struct ActiveHandler {
+        enum class Kind { Catch, Finally };
+        Kind kind = Kind::Catch;
+        const Stmt* finallyBody = nullptr;
+        std::size_t scopeDepth = 0;
+    };
+    std::vector<ActiveHandler> activeHandlers_;
 
     struct Patch {
         std::size_t pos;
@@ -244,6 +319,9 @@ private:
     void compileLValue(const Expr& e);
     void compileStmt(const Stmt& s);
     void compileBlock(const Block& b, bool newScope = true);
+    void compileFinallyBody(const Stmt* body, std::size_t scopeDepth,
+                            std::size_t handlerDepth);
+    void unwindHandlersTo(std::size_t depth);
     void compileString(const StringLit& s);
     void compileCall(const Call& c);
     void compileBinaryOp(const Binary& b);
@@ -546,9 +624,36 @@ void FnCompiler::compileCall(const Call& c) {
             emit(op);
             return;
         }
+        if (isBuiltinObjectName(name)) {
+            for (const auto& a : c.args) compileExpr(*a);
+            emit(bc::Op::NewObject);
+            emitU32(intern(name));
+            emitU32(static_cast<std::uint32_t>(c.args.size()));
+            return;
+        }
+        std::string native;
+        if (nativeCallName(name, native)) {
+            for (const auto& a : c.args) compileExpr(*a);
+            emit(bc::Op::NativeCall);
+            emitU32(intern(native));
+            emitU32(static_cast<std::uint32_t>(c.args.size()));
+            return;
+        }
     }
 
     if (auto* m = dynamic_cast<const Member*>(c.callee.get())) {
+        std::string fullName;
+        if (flattenCalleeName(c.callee.get(), fullName)) {
+            std::string native;
+            if (nativeCallName(fullName, native)) {
+                for (const auto& a : c.args) compileExpr(*a);
+                emit(bc::Op::NativeCall);
+                emitU32(intern(native));
+                emitU32(static_cast<std::uint32_t>(c.args.size()));
+                return;
+            }
+        }
+
         bc::Op op = bc::Op::Nop;
         bool known = true;
         if (m->name == "strip") op = bc::Op::StringStrip;
@@ -579,10 +684,20 @@ void FnCompiler::compileCall(const Call& c) {
 
     std::string q = g_.resolveFunc(prefix_, calleeName);
     auto it = g_.funcIndex_.find(q);
-    if (q.empty() || it == g_.funcIndex_.end())
+    if (q.empty() || it == g_.funcIndex_.end()) {
+        auto* member = dynamic_cast<const Member*>(c.callee.get());
+        if (member) {
+            compileExpr(*member->base);
+            for (const auto& a : c.args) compileExpr(*a);
+            emit(bc::Op::Invoke);
+            emitU32(intern(member->name));
+            emitU32(static_cast<std::uint32_t>(c.args.size()));
+            return;
+        }
         error("nao encontrei a funcao '" + calleeName + "'", c.line, c.col,
               "Confira o nome e veja se a funcao foi declarada antes de ser "
               "usada.");
+    }
 
     const auto& fs = g_.funcs_[it->second];
     const FuncDecl& f = *fs.decl;
@@ -647,6 +762,13 @@ void FnCompiler::compileExpr(const Expr& e) {
         emit(bc::Op::PushNull);
         return;
     }
+    if (auto* x = dynamic_cast<const NewExpr*>(&e)) {
+        for (const auto& a : x->args) compileExpr(*a);
+        emit(bc::Op::NewObject);
+        emitU32(intern(x->typeName));
+        emitU32(static_cast<std::uint32_t>(x->args.size()));
+        return;
+    }
     if (auto* x = dynamic_cast<const Ident*>(&e)) {
         std::uint32_t slot = 0;
         if (lookupLocal(x->name, slot)) {
@@ -707,6 +829,12 @@ void FnCompiler::compileExpr(const Expr& e) {
         if (x->name == "dup") {
             compileExpr(*x->base);
             emit(bc::Op::Copy);
+            return;
+        }
+        if (isObjectFieldName(x->name)) {
+            compileExpr(*x->base);
+            emit(bc::Op::ObjectField);
+            emitU32(intern(x->name));
             return;
         }
         std::string qname;
@@ -787,6 +915,35 @@ void FnCompiler::compileBlock(const Block& b, bool newScope) {
     if (newScope) popScope();
 }
 
+void FnCompiler::compileFinallyBody(const Stmt* body, std::size_t scopeDepth,
+                                    std::size_t handlerDepth) {
+    if (!body) return;
+
+    auto savedScopes = scopes_;
+    auto savedHandlers = activeHandlers_;
+
+    if (scopes_.size() > scopeDepth) scopes_.resize(scopeDepth);
+    if (activeHandlers_.size() > handlerDepth)
+        activeHandlers_.resize(handlerDepth);
+
+    if (auto* b = dynamic_cast<const Block*>(body))
+        compileBlock(*b, true);
+    else
+        compileStmt(*body);
+
+    activeHandlers_ = std::move(savedHandlers);
+    scopes_ = std::move(savedScopes);
+}
+
+void FnCompiler::unwindHandlersTo(std::size_t depth) {
+    for (std::size_t i = activeHandlers_.size(); i > depth; --i) {
+        ActiveHandler h = activeHandlers_[i - 1];
+        emit(bc::Op::TryEnd);
+        if (h.kind == ActiveHandler::Kind::Finally)
+            compileFinallyBody(h.finallyBody, h.scopeDepth, i - 1);
+    }
+}
+
 void FnCompiler::compileStmt(const Stmt& s) {
     if (auto* b = dynamic_cast<const Block*>(&s)) {
         compileBlock(*b, true);
@@ -828,7 +985,11 @@ void FnCompiler::compileStmt(const Stmt& s) {
         jump(bc::Op::JumpIfFalse, endL);
         breakTargets_.push_back(endL);
         continueTargets_.push_back(startL);
+        breakHandlerDepths_.push_back(activeHandlers_.size());
+        continueHandlerDepths_.push_back(activeHandlers_.size());
         compileStmt(*w->body);
+        continueHandlerDepths_.pop_back();
+        breakHandlerDepths_.pop_back();
         continueTargets_.pop_back();
         breakTargets_.pop_back();
         jump(bc::Op::Jump, startL);
@@ -848,7 +1009,11 @@ void FnCompiler::compileStmt(const Stmt& s) {
         }
         breakTargets_.push_back(endL);
         continueTargets_.push_back(stepL);
+        breakHandlerDepths_.push_back(activeHandlers_.size());
+        continueHandlerDepths_.push_back(activeHandlers_.size());
         compileStmt(*f->body);
+        continueHandlerDepths_.pop_back();
+        breakHandlerDepths_.pop_back();
         continueTargets_.pop_back();
         breakTargets_.pop_back();
         bindLabel(stepL);
@@ -908,7 +1073,11 @@ void FnCompiler::compileStmt(const Stmt& s) {
         scopes_.back()[f->name] = varSlot;
         breakTargets_.push_back(endL);
         continueTargets_.push_back(incL);
+        breakHandlerDepths_.push_back(activeHandlers_.size());
+        continueHandlerDepths_.push_back(activeHandlers_.size());
         compileStmt(*f->body);
+        continueHandlerDepths_.pop_back();
+        breakHandlerDepths_.pop_back();
         continueTargets_.pop_back();
         breakTargets_.pop_back();
 
@@ -932,7 +1101,11 @@ void FnCompiler::compileStmt(const Stmt& s) {
         bindLabel(startL);
         breakTargets_.push_back(endL);
         continueTargets_.push_back(condL);
+        breakHandlerDepths_.push_back(activeHandlers_.size());
+        continueHandlerDepths_.push_back(activeHandlers_.size());
         compileStmt(*d->body);
+        continueHandlerDepths_.pop_back();
+        breakHandlerDepths_.pop_back();
         continueTargets_.pop_back();
         breakTargets_.pop_back();
         bindLabel(condL);
@@ -972,15 +1145,119 @@ void FnCompiler::compileStmt(const Stmt& s) {
             jump(bc::Op::Jump, endL);
 
         breakTargets_.push_back(endL);
+        breakHandlerDepths_.push_back(activeHandlers_.size());
         for (std::size_t i = 0; i < sw->cases.size(); ++i) {
             bindLabel(bodyLabels[i]);
             for (const auto& st : sw->cases[i].stmts) compileStmt(*st);
         }
+        breakHandlerDepths_.pop_back();
         breakTargets_.pop_back();
         bindLabel(endL);
         return;
     }
+    if (auto* t = dynamic_cast<const TryCatchStmt*>(&s)) {
+        const bool hasCatch = t->catchBody != nullptr;
+        const bool hasFinally = t->finallyBody != nullptr;
+
+        if (hasFinally) {
+            std::size_t finallyScopeDepth = scopes_.size();
+            std::uint32_t finallyL = newLabel();
+            std::uint32_t endL = newLabel();
+
+            activeHandlers_.push_back(
+                {ActiveHandler::Kind::Finally, t->finallyBody.get(),
+                 finallyScopeDepth});
+            jump(bc::Op::TryBegin, finallyL);
+
+            if (hasCatch) {
+                std::uint32_t catchL = newLabel();
+                std::uint32_t afterCatchL = newLabel();
+
+                activeHandlers_.push_back(
+                    {ActiveHandler::Kind::Catch, nullptr, scopes_.size()});
+                jump(bc::Op::TryBegin, catchL);
+                compileStmt(*t->tryBody);
+                emit(bc::Op::TryEnd);
+                activeHandlers_.pop_back();
+                jump(bc::Op::Jump, afterCatchL);
+
+                bindLabel(catchL);
+                pushScope();
+                std::uint32_t errSlot = allocSlot();
+                scopes_.back()[t->errorName] = errSlot;
+                emit(bc::Op::StoreLocal);
+                emitU32(errSlot);
+                compileStmt(*t->catchBody);
+                popScope();
+                bindLabel(afterCatchL);
+            } else {
+                compileStmt(*t->tryBody);
+            }
+
+            emit(bc::Op::TryEnd);
+            activeHandlers_.pop_back();
+            std::size_t finallyHandlerDepth = activeHandlers_.size();
+
+            compileFinallyBody(t->finallyBody.get(), finallyScopeDepth,
+                               finallyHandlerDepth);
+            jump(bc::Op::Jump, endL);
+
+            bindLabel(finallyL);
+            std::uint32_t pendingSlot = allocSlot();
+            emit(bc::Op::StoreLocal);
+            emitU32(pendingSlot);
+            compileFinallyBody(t->finallyBody.get(), finallyScopeDepth,
+                               finallyHandlerDepth);
+            emit(bc::Op::LoadLocal);
+            emitU32(pendingSlot);
+            emit(bc::Op::Throw);
+            bindLabel(endL);
+            return;
+        }
+
+        std::uint32_t catchL = newLabel();
+        std::uint32_t endL = newLabel();
+        activeHandlers_.push_back(
+            {ActiveHandler::Kind::Catch, nullptr, scopes_.size()});
+        jump(bc::Op::TryBegin, catchL);
+        compileStmt(*t->tryBody);
+        emit(bc::Op::TryEnd);
+        activeHandlers_.pop_back();
+        jump(bc::Op::Jump, endL);
+
+        if (hasCatch) {
+            bindLabel(catchL);
+            pushScope();
+            std::uint32_t errSlot = allocSlot();
+            scopes_.back()[t->errorName] = errSlot;
+            emit(bc::Op::StoreLocal);
+            emitU32(errSlot);
+            compileStmt(*t->catchBody);
+            popScope();
+        }
+        bindLabel(endL);
+        return;
+    }
+    if (auto* x = dynamic_cast<const ThrowStmt*>(&s)) {
+        compileExpr(*x->value);
+        emit(bc::Op::Throw);
+        return;
+    }
     if (auto* r = dynamic_cast<const ReturnStmt*>(&s)) {
+        if (!activeHandlers_.empty()) {
+            if (r->value)
+                compileExpr(*r->value);
+            else
+                emit(bc::Op::PushNull);
+            std::uint32_t retSlot = allocSlot();
+            emit(bc::Op::StoreLocal);
+            emitU32(retSlot);
+            unwindHandlersTo(0);
+            emit(bc::Op::LoadLocal);
+            emitU32(retSlot);
+            emit(bc::Op::Return);
+            return;
+        }
         if (r->value)
             compileExpr(*r->value);
         else
@@ -992,6 +1269,7 @@ void FnCompiler::compileStmt(const Stmt& s) {
         if (breakTargets_.empty())
             error("'break' so pode ser usado dentro de um laco ou switch",
                   s.line, s.col);
+        unwindHandlersTo(breakHandlerDepths_.back());
         jump(bc::Op::Jump, breakTargets_.back());
         return;
     }
@@ -999,6 +1277,7 @@ void FnCompiler::compileStmt(const Stmt& s) {
         if (continueTargets_.empty())
             error("'continue' so pode ser usado dentro de um laco", s.line,
                   s.col);
+        unwindHandlersTo(continueHandlerDepths_.back());
         jump(bc::Op::Jump, continueTargets_.back());
         return;
     }

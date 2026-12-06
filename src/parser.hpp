@@ -65,6 +65,8 @@ private:
     StmtPtr parseForeach();
     StmtPtr parseDoWhile();
     StmtPtr parseSwitch();
+    StmtPtr parseTry();
+    StmtPtr parseThrow();
     StmtPtr parseReturn();
 
     // --- expressoes ----------------------------------------------------------

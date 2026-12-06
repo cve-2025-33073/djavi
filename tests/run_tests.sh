@@ -13,6 +13,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DJAVI="$ROOT/djavi"
 OUT="$ROOT/tests/out"
 mkdir -p "$OUT"
+export DJAVI_LIBS="$ROOT/tests/libs${DJAVI_LIBS:+:$DJAVI_LIBS}"
 
 pass=0
 fail=0

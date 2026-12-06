@@ -38,7 +38,7 @@ extern const unsigned char _binary_djavi_vm_static_end[];
 
 namespace {
 
-const char* DJAVI_VERSION = "0.4.0";
+const char* DJAVI_VERSION = "0.6.0";
 
 void printUsage() {
     std::cout <<
@@ -207,10 +207,25 @@ struct ModuleLoader {
     explicit ModuleLoader(const fs::path& root) {
         fs::path dir = root.parent_path();
         if (dir.empty()) dir = ".";
-        searchDirs.push_back(dir);
+        addSearchDir(dir);
         std::error_code ec;
         fs::path cwd = fs::current_path(ec);
-        if (!ec && cwd != dir) searchDirs.push_back(cwd);
+        if (!ec) addSearchDir(cwd);
+
+        const char* env = std::getenv("DJAVI_LIBS");
+        if (env && *env) {
+            std::string paths(env);
+            std::size_t start = 0;
+            for (;;) {
+                std::size_t sep = paths.find(':', start);
+                std::string part = paths.substr(start, sep - start);
+                if (!part.empty()) addSearchDir(part);
+                if (sep == std::string::npos) break;
+                start = sep + 1;
+            }
+        }
+        addSearchDir("/usr/local/share/djavi/libs");
+        addSearchDir("/usr/share/djavi/libs");
     }
 
     djavi::Program loadRoot(const fs::path& root) {
@@ -224,6 +239,24 @@ struct ModuleLoader {
     }
 
 private:
+    void addSearchDir(const fs::path& dir) {
+        if (dir.empty()) return;
+        for (const auto& existing : searchDirs)
+            if (existing == dir) return;
+        searchDirs.push_back(dir);
+    }
+
+    static void appendDjFiles(std::vector<fs::path>& files,
+                              const fs::path& dir) {
+        std::error_code ec;
+        if (!fs::is_directory(dir, ec)) return;
+        for (const auto& entry : fs::directory_iterator(dir, ec)) {
+            if (ec) break;
+            if (entry.is_regular_file() && entry.path().extension() == ".dj")
+                files.push_back(entry.path());
+        }
+    }
+
     djavi::Program parseFile(const fs::path& path) {
         std::string code = readFile(path.string());
         if (code.empty()) {
@@ -253,10 +286,6 @@ private:
         }
     }
 
-    static bool isBuiltinModule(const std::string& path) {
-        return path == "std" || path.rfind("std.", 0) == 0;
-    }
-
     static std::string lastComponent(const std::string& path) {
         std::size_t p = path.rfind('.');
         return p == std::string::npos ? path : path.substr(p + 1);
@@ -276,28 +305,19 @@ private:
 
         std::vector<fs::path> files;
 
-        if (im.wildcard) {
-            for (const auto& base : bases) {
-                fs::path dir = base / rel;
-                std::error_code ec;
-                if (!fs::is_directory(dir, ec)) continue;
-                for (const auto& entry : fs::directory_iterator(dir, ec)) {
-                    if (ec) break;
-                    if (entry.is_regular_file() &&
-                        entry.path().extension() == ".dj")
-                        files.push_back(entry.path());
-                }
-                if (!files.empty()) {
-                    std::sort(files.begin(), files.end());
-                    return files;
-                }
-            }
-        }
-
         for (const auto& base : bases) {
-            fs::path file = base / (rel + ".dj");
-            std::error_code ec;
-            if (fs::is_regular_file(file, ec)) return {file};
+            if (!im.wildcard) {
+                fs::path file = base / (rel + ".dj");
+                std::error_code ec;
+                if (fs::is_regular_file(file, ec)) files.push_back(file);
+            }
+            appendDjFiles(files, base / rel);
+            if (!files.empty()) {
+                std::sort(files.begin(), files.end());
+                files.erase(std::unique(files.begin(), files.end()),
+                            files.end());
+                return files;
+            }
         }
         return {};
     }
@@ -339,8 +359,6 @@ private:
     }
 
     void processImport(djavi::ImportDecl& im, const fs::path& importerDir) {
-        if (isBuiltinModule(im.path)) return;
-
         std::vector<fs::path> files = locateFiles(im, importerDir);
         for (const auto& file : files) {
             std::string moduleName = moduleNameFor(im, file);

@@ -1,0 +1,18 @@
+pegou: falha proposital
+finally simples
+ret try
+ret finally
+10
+42
+continue
+finally loop 0
+body 1
+finally loop 1
+body 2
+finally loop 2
+break 0
+finally break 0
+sobreposto: final substituiu retorno
+inner finally
+outer catch: inner
+outer finally

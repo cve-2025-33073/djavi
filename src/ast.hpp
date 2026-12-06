@@ -69,6 +69,11 @@ struct BoolLit : Expr {
 
 struct NullLit : Expr {};
 
+struct NewExpr : Expr {
+    std::string typeName;
+    std::vector<ExprPtr> args;
+};
+
 struct Ident : Expr {
     std::string name;
     explicit Ident(std::string n) : name(std::move(n)) {}
@@ -195,6 +200,18 @@ struct ForeachStmt : Stmt {
 
 struct ReturnStmt : Stmt {
     ExprPtr value; // pode ser nulo (return;)
+};
+
+struct TryCatchStmt : Stmt {
+    std::string errorType;
+    std::string errorName;
+    StmtPtr tryBody;
+    StmtPtr catchBody;   // pode ser nulo quando so existe "finally"
+    StmtPtr finallyBody; // pode ser nulo
+};
+
+struct ThrowStmt : Stmt {
+    ExprPtr value;
 };
 
 struct BreakStmt : Stmt {};

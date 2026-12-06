@@ -11,7 +11,10 @@ expandir o seu poder.
 | Palavra | Categoria | Para que serve |
 | --- | --- | --- |
 | `group` / `module` | namespace | Declara um grupo/namespace (`module` é aceito como sinônimo compatível com D). |
-| `import` | módulos | Importa namespaces no estilo Java ou D. |
+| `import` | módulos | Importa arquivos `.dj` ou pastas inteiras no estilo Java/D. |
+| `new` | objeto | Cria objetos embutidos, como `new TcpSocket(...)`. |
+| `try` / `catch` / `finally` | erro | Executa código protegido, trata exceções e faz limpeza. |
+| `throw` | erro | Lança um objeto `Exception`. |
 | `global` | referência | Passa um parâmetro por referência (no lugar de `ref` do D). |
 | `nops` | comando | Instrução que não faz nada, de propósito. |
 | `if` / `else` | controle | Decisão condicional. |
@@ -41,11 +44,57 @@ import lib.math;             // carrega lib/math.dj
 import lib.pacote.*;         // carrega todos os .dj de lib/pacote
 ```
 
-Imports que apontam para arquivos `.dj` locais são carregados de verdade. A
-busca começa na pasta do arquivo que contém o `import` e depois usa a pasta
-atual. Módulos `std.stdio` e `std.string` são embutidos e disponibilizam
-`write`, `writeln`, `print`, `println`, `readln`, `strip`, `stripLeft`,
-`stripRight`, `toLower`, `toUpper` e `chomp`.
+Cada ponto representa uma pasta. A busca começa na pasta do arquivo que
+contém o `import`, depois usa a pasta atual, `$DJAVI_LIBS` (quando definida),
+`/usr/local/share/djavi/libs` e `/usr/share/djavi/libs`. Se o caminho for uma
+pasta, todos os arquivos `.dj` dentro dela são incorporados:
+
+```d
+import std.stdio;   // carrega std/stdio/*.dj
+import minha.util;  // carrega minha/util/*.dj
+```
+
+Módulos `std.stdio` e `std.string` também disponibilizam funções embutidas
+como `write`, `writeln`, `print`, `println`, `readln`, `strip`, `stripLeft`,
+`stripRight`, `toLower`, `toUpper` e `chomp`. Veja
+[`biblioteca.md`](biblioteca.md) para arquivos, sockets, exceções e ambiente.
+
+## `new`
+
+Cria os objetos embutidos `TcpSocket`, `File` e `Exception`:
+
+```d
+auto sock = new TcpSocket("exemplo.com", 6663);
+auto arquivo = File("nomes.txt", "a");
+auto erro = new Exception("minha mensagem");
+```
+
+## `try` / `catch` / `finally`
+
+```d
+try {
+    int zero = 0;
+    writeln(10 / zero);
+} catch (Exception e) {
+    writeln("Erro: ", e.message);
+} finally {
+    writeln("limpeza");
+}
+```
+
+A mensagem do erro fica em `e.message`. `finally` executa também em `return`,
+`break`, `continue` e quando a exceção não é capturada. O `catch` é opcional
+quando existe `finally`. Apenas um `catch` por `try` é aceito.
+
+## `throw`
+
+```d
+throw new Exception("falha proposital");
+```
+
+`throw` espera um objeto `Exception`; a mensagem pode ser lida no `catch` com
+`e.message`. Um `finally` pendente executa antes da exceção continuar
+subindo.
 
 ## `group` / `module`
 

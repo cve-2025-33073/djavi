@@ -1,0 +1,280 @@
+# Djavi — Biblioteca embutida e imports por pasta
+
+Este guia cobre os recursos prontos do Djavi que não exigem bibliotecas
+externas: importação de arquivos/pastas, arquivos, sockets TCP, exceções e
+variáveis de ambiente.
+
+> Autor: JavaNunes Rosenberg `<javanunes@gmail.com>` — 05/12/2026 — GPLv2
+
+## 1. Imports por pasta
+
+Cada ponto em um `import` representa uma pasta. O caminho é procurado, nesta
+ordem:
+
+1. na pasta do arquivo que contém o `import`;
+2. na pasta atual;
+3. em cada pasta listada em `DJAVI_LIBS` (separadas por `:`);
+4. em `/usr/local/share/djavi/libs`;
+5. em `/usr/share/djavi/libs`.
+
+Se o caminho for uma pasta, todos os arquivos `.dj` dentro dela são
+incorporados ao programa. Não é preciso copiar o conteúdo nem listar cada
+arquivo:
+
+```d
+import std.stdio;      // procura std/stdio/*.dj
+import minha.util;     // procura minha/util/*.dj
+import m = minha.util; // alias do módulo
+import minha.util : funcaoUtil; // import seletivo
+```
+
+Para publicar uma extensão, crie a pasta correspondente e coloque nela um ou
+mais arquivos `.dj`:
+
+```text
+/usr/share/djavi/libs/minha/util/a.dj
+/usr/share/djavi/libs/minha/util/b.dj
+```
+
+```d
+// /usr/share/djavi/libs/minha/util/a.dj
+string saudacao() { return "Olá"; }
+```
+
+```d
+// programa.dj
+import minha.util;
+
+int main() {
+    writeln(saudacao());
+    return 0;
+}
+```
+
+Imports que não encontram arquivo local continuam sendo aceitos como módulos
+embutidos/opcionais. Isso mantém compatibilidade com `import std.stdio;`
+mesmo quando a pasta `std/stdio` não existe.
+
+## 2. Arquivos
+
+`File` é um objeto embutido. Nenhum `import` é necessário.
+
+```d
+auto arquivo = File("clientes.txt", "a");
+arquivo.writeln("Mark Zbikowski");
+arquivo.close();
+```
+
+### Modos
+
+| Modo | Significado |
+| --- | --- |
+| `"r"` | Leitura. |
+| `"w"` | Escrita, apagando o conteúdo anterior. |
+| `"a"` | Escrita no final do arquivo. |
+| `"r+"` | Leitura e escrita sem apagar. |
+| `"w+"` | Leitura e escrita, apagando o conteúdo anterior. |
+| `"a+"` | Leitura e escrita no final. |
+
+Acrescente `b` para modo binário, por exemplo `"rb"` ou `"wb"`.
+
+### Métodos de `File`
+
+| Método | Uso |
+| --- | --- |
+| `writeln(...)` | Escreve os valores e uma quebra de linha. |
+| `write(...)` | Escreve os valores sem quebra de linha. |
+| `readln()` | Lê uma linha; inclui `\n` quando existe. |
+| `readText()` / `read()` | Lê o restante do arquivo como texto. |
+| `eof()` | Indica se chegou ao fim. |
+| `tell()` | Posição atual. |
+| `seek(pos)` | Move a posição de leitura. |
+| `flush()` | Descarrega o buffer. |
+| `isOpen` | Campo booleano: arquivo aberto. |
+| `closed` | Campo booleano: arquivo fechado. |
+| `name` / `path` | Caminho do arquivo. |
+| `size` | Tamanho em bytes. |
+| `close()` | Fecha o arquivo. |
+
+Feche arquivos assim que terminar. Se uma operação falhar, ela gera uma
+exceção que pode ser capturada com `try`/`catch`.
+
+### Funções globais no estilo `std.file`
+
+As funções abaixo podem ser chamadas diretamente ou com o prefixo
+`std.file.`:
+
+| Função | Retorno | Uso |
+| --- | --- | --- |
+| `exists(caminho)` | `bool` | O caminho existe? |
+| `isFile(caminho)` | `bool` | É arquivo regular? |
+| `isDir(caminho)` | `bool` | É pasta? |
+| `getSize(caminho)` | inteiro | Tamanho em bytes. |
+| `readText(caminho)` | `string` | Lê o arquivo inteiro. |
+| `writeText(caminho, texto)` | nulo | Escreve, apagando o anterior. |
+| `appendText(caminho, texto)` | nulo | Escreve no final. |
+| `remove(caminho)` | `bool` | Remove arquivo ou pasta vazia. |
+| `rename(de, para)` | `bool` | Renomeia/move. |
+| `copy(de, para)` | `bool` | Copia sobrescrevendo o destino. |
+| `mkdir(caminho)` | `bool` | Cria uma pasta. |
+| `mkdirRecurse(caminho)` | `bool` | Cria pastas intermediárias. |
+| `rmdir(caminho)` | `bool` | Remove pasta vazia. |
+| `rmdirRecurse(caminho)` | `bool` | Remove pasta e conteúdo. |
+| `getcwd()` | `string` | Pasta atual. |
+| `chdir(caminho)` | `bool` | Muda a pasta atual. |
+| `tempDir()` | `string` | Pasta temporária do sistema. |
+| `baseName(caminho)` | `string` | Nome do arquivo. |
+| `dirName(caminho)` | `string` | Pasta do caminho. |
+| `extension(caminho)` | `string` | Extensão, incluindo o ponto. |
+| `absolutePath(caminho)` | `string` | Caminho absoluto. |
+| `isAbsolute(caminho)` | `bool` | O caminho é absoluto? |
+
+`std.file.read` e `std.file.write` também funcionam quando usados com o
+prefixo completo.
+
+```d
+writeText("nomes.txt", "Ana\n");
+appendText("nomes.txt", "Bia\n");
+
+if (exists("nomes.txt")) {
+    writeln(readText("nomes.txt").strip());
+    writeln(getSize("nomes.txt"));
+}
+remove("nomes.txt");
+```
+
+## 3. Sockets TCP
+
+`TcpSocket` é embutido e não precisa de `import`. Ele funciona em Linux e
+Windows (o build do Windows usa `ws2_32`).
+
+### Cliente
+
+```d
+auto sock = new TcpSocket("exemplo.com", 6663);
+sock.connect();
+sock.send("Olá mundo");
+sock.close();
+```
+
+### Servidor
+
+Com o host vazio, `receive()` cria o listener, espera uma conexão, lê os
+dados até o outro lado fechar e devolve o texto:
+
+```d
+auto sock = new TcpSocket("", 6663);
+string recebido = sock.receive();
+writeln(recebido);
+sock.close();
+```
+
+### Métodos e campos
+
+| Item | Uso |
+| --- | --- |
+| `connect()` | Conecta ao host/porta. Em host vazio, prepara o listener. |
+| `send(texto)` | Envia texto. |
+| `sendLine(texto)` | Envia texto seguido de `\n`. |
+| `receive()` | Recebe até a conexão fechar. |
+| `receiveLine()` | Recebe até `\n` (sem incluir a quebra). |
+| `close()` | Fecha conexões e listener. |
+| `host`, `port` | Endereço configurado. |
+| `connected` | Há conexão aceita/estabelecida? |
+| `closed` | O socket foi fechado? |
+
+`receive()` bloqueia até o outro lado fechar. Para protocolos que não fecham
+a conexão após cada mensagem, use `receiveLine()` ou combine com
+`sendLine()`. Sempre feche o socket e trate falhas de rede com
+`try`/`catch`.
+
+## 4. Exceções: `try` / `catch` / `finally`
+
+Use `try` para executar código que pode falhar, `catch (Exception e)` para
+tratar o erro, `throw new Exception("mensagem")` para lançar uma exceção e
+`finally` para limpeza. A mensagem fica em `e.message`; imprimir `e` também
+mostra a mensagem.
+
+```d
+try {
+    int zero = 0;
+    writeln(10 / zero);
+} catch (Exception e) {
+    writeln("Falhou: ", e.message);
+} finally {
+    writeln("fim do bloco");
+}
+```
+
+Também é possível lançar e relançar exceções:
+
+```d
+try {
+    throw new Exception("falha proposital");
+} catch (Exception e) {
+    writeln("capturado: ", e.message);
+    // throw e; // relança a mesma mensagem
+}
+
+try {
+    writeln("antes");
+} finally {
+    writeln("sempre executa");
+}
+```
+
+Regras importantes:
+
+- `finally` executa no fim normal, em `return`, em `break`, em `continue` e
+  quando uma exceção escapa do `try`/`catch`.
+- `return`, `break` ou `continue` dentro do `finally` substituem a saída
+  anterior.
+- Uma exceção lançada pelo `finally` substitui a exceção anterior.
+- Finalizadores aninhados executam do mais interno para o mais externo.
+- O Djavi aceita um `catch` por `try`, e a exceção deve ser um objeto
+  `Exception`. `throw "texto";` não é aceito.
+
+O Djavi transforma em exceção os erros de execução, incluindo:
+
+- divisão por zero;
+- falhas ao abrir, ler ou escrever arquivos;
+- falhas de conexão, envio e recebimento em sockets;
+- índice fora dos limites;
+- falta de memória;
+- estouro de pilha por chamadas recursivas demais.
+
+Se ninguém capturar, a VM mostra `Erro em tempo de execucao: ...` e termina
+com código 1, depois de executar os `finally` pendentes.
+
+## 5. Variáveis de ambiente
+
+```d
+string rota = environment.get("HOME");
+writeln(rota);
+```
+
+| Chamada | Uso |
+| --- | --- |
+| `environment.get(nome)` | Valor da variável ou `""`. |
+| `environment.get(nome, padrao)` | Valor ou `padrao` se não existir. |
+| `environment.has(nome)` | `true` se existir. |
+| `environment.set(nome, valor)` | Define/altera. |
+| `environment.remove(nome)` | Remove. |
+
+```d
+if (!environment.has("DJAVI_DEBUG")) {
+    environment.set("DJAVI_DEBUG", "1");
+}
+writeln(environment.get("DJAVI_DEBUG"));
+environment.remove("DJAVI_DEBUG");
+```
+
+## 6. Limitações atuais
+
+- `File`, `TcpSocket` e `Exception` são objetos nativos embutidos, não
+  classes definidas pelo usuário.
+- Ainda não existem classes/structs genéricos, templates, enums, arrays
+  associativos, mixins, herança, múltiplos `catch` nem exceções
+  personalizadas.
+- O `import` já carrega arquivos e pastas inteiras; os recursos de linguagem
+  acima precisam ser implementados antes de serem importados.

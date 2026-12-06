@@ -1,0 +1,21 @@
+int dividir(int a, int b) {
+    return a / b;
+}
+
+int main() {
+    try {
+        writeln("antes");
+        writeln(dividir(10, 0));
+        writeln("depois");
+    } catch (Exception e) {
+        writeln("capturado: ", e.message);
+    }
+
+    try {
+        auto arquivo = File("/nao/existe/djavi.txt", "r");
+        arquivo.writeln("x");
+    } catch (Exception e) {
+        writeln("arquivo: ", e.message);
+    }
+    return 0;
+}
