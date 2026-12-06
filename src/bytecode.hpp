@@ -113,6 +113,11 @@ enum class Op : std::uint8_t {
     ThreadSleep,
     ThreadStart,
     ThreadStop,
+    AddrOf,
+    Deref,
+    DeleteRef,
+    LoadLibrary,
+    ForeignCall,
 };
 
 struct FunctionInfo {

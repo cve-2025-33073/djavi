@@ -1,0 +1,26 @@
+import std.stdio;
+
+void main() {
+    int foo = 51;
+    int* pt = &foo;
+    writeln(*pt);
+    foo = 9;
+    writeln(*pt);
+    *pt = 77;
+    writeln(foo);
+
+    try {
+        delete pt;
+        writeln(*pt);
+    } catch (Exception e) {
+        writeln(e.message);
+    }
+
+    hardware(0x02, "ah", 0x13);
+    writeln("hw ok");
+
+    auto lib = LoadLibraryA("libc.so.6");
+    auto pid = lib:::getpid();
+    writeln(pid > 0);
+    delete lib;
+}

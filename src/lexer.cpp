@@ -225,7 +225,7 @@ Token Lexer::next() {
 
     // --- Operadores e pontuacao ----------------------------------------------
     // Testamos primeiro os operadores maiores (3, depois 2, depois 1 caractere).
-    static const char* three[] = {"<<=", ">>=", "...", nullptr};
+    static const char* three[] = {"<<=", ">>=", "...", ":::", nullptr};
     for (int i = 0; three[i]; ++i) {
         if (src_.compare(pos_, 3, three[i]) == 0) {
             std::string op = three[i];

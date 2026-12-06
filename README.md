@@ -568,11 +568,30 @@ Incremento/decremento: `++ --`
 Ternário: `cond ? a : b`
 Acesso: `obj.membro`, `vetor[indice]`
 
+### Baixo nível (subconjunto seguro)
+
+```d
+int foo = 51;
+int* pt = &foo;
+writeln(*pt);   // 51
+*pt = 77;
+delete pt;      // invalida o alvo
+
+hardware(0x02, "ah", 0x13); // registrador simulado (sem BIOS real na VM)
+
+auto lib = LoadLibraryA("libc.so.6");
+auto pid = lib:::getpid();  // chamada C simples (até 4 args)
+delete lib;
+```
+
+Uso de ponteiro inválido/deletado gera exceção capturável com a mensagem de
+segurança do Djavi.
+
 ## Documentação
 
 - [Palavras reservadas e palavras-chave](docs/keywords.md)
 - [Gramática resumida](docs/grammar.md)
-- [Biblioteca embutida: arquivos, sockets, exceções e ambiente](docs/biblioteca.md)
+- [Biblioteca embutida: arquivos, sockets, exceções, threads e baixo nível](docs/biblioteca.md)
 
 ## Exemplos
 
@@ -620,7 +639,8 @@ não existem, por exemplo:
 - templates, enums, arrays associativos e `mixin`;
 - múltiplos `catch` e classes de exceção personalizadas;
 - herança, interfaces e polimorfismo;
-- ponteiros e gerenciamento manual de memória.
+- ponteiros/FFI/`hardware` apenas em subconjunto seguro (sem BIOS real;
+  FFI C simples, até 4 args).
 
 `File`, `TcpSocket` e `Exception` são objetos embutidos implementados na VM,
 não classes genéricas da linguagem. O `import` já carrega arquivos `.dj` e

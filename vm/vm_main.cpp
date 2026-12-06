@@ -30,6 +30,8 @@
 #include <chrono>
 #include <atomic>
 #include <mutex>
+#include <unordered_map>
+#include <cstdint>
 
 #ifndef _WIN32
 #include <arpa/inet.h>
@@ -38,6 +40,7 @@
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <dlfcn.h>
 #define DJAVI_POPEN popen
 #define DJAVI_PCLOSE pclose
 #define DJAVI_SOCKET int
@@ -80,15 +83,18 @@ struct Object {
     DJAVI_SOCKET fd = DJAVI_INVALID_SOCKET;
     DJAVI_SOCKET listenFd = DJAVI_INVALID_SOCKET;
     bool closed = false;
+    void* nativeHandle = nullptr;
 
     ~Object() {
         if (stream) stream->close();
 #ifdef _WIN32
         if (fd != DJAVI_INVALID_SOCKET) closesocket(fd);
         if (listenFd != DJAVI_INVALID_SOCKET) closesocket(listenFd);
+        if (nativeHandle) FreeLibrary(static_cast<HMODULE>(nativeHandle));
 #else
         if (fd != DJAVI_INVALID_SOCKET) ::close(fd);
         if (listenFd != DJAVI_INVALID_SOCKET) ::close(listenFd);
+        if (nativeHandle) dlclose(nativeHandle);
 #endif
     }
 };
@@ -104,7 +110,9 @@ struct Value {
         String,
         Array,
         Object,
-        Ref
+        Ref,
+        Pointer,
+        Deleted
     };
 
     Kind kind = Kind::Null;
@@ -174,6 +182,19 @@ struct Value {
         x.ref = std::move(v);
         return x;
     }
+
+    static Value pointer(Cell v) {
+        Value x;
+        x.kind = Kind::Pointer;
+        x.ref = std::move(v);
+        return x;
+    }
+
+    static Value deleted() {
+        Value x;
+        x.kind = Kind::Deleted;
+        return x;
+    }
 };
 
 Cell makeCell(Value v) { return std::make_shared<Value>(std::move(v)); }
@@ -188,6 +209,8 @@ const Value& deref(const Value& v) {
         if (!p->ref) runtimeError("referencia invalida");
         p = p->ref.get();
     }
+    if (p->kind == Value::Kind::Deleted)
+        runtimeError("Amiguinho(a), você fez merda com um ponteiro! Evite usar isso, você não está em 1980!");
     return *p;
 }
 
@@ -219,6 +242,8 @@ bool truthy(const Value& v) {
     case Value::Kind::String: return !r.s.empty();
     case Value::Kind::Array: return r.arr && !r.arr->items.empty();
     case Value::Kind::Object: return r.obj != nullptr;
+    case Value::Kind::Pointer: return r.ref != nullptr;
+    case Value::Kind::Deleted: return false;
     case Value::Kind::Ref: return false;
     }
     return false;
@@ -258,9 +283,17 @@ std::string toString(const Value& v) {
         if (r.obj->type == "TcpSocket")
             return "TcpSocket(" + r.obj->host + ":" +
                    std::to_string(r.obj->port) + ")";
+        if (r.obj->type == "Library")
+            return "Library(" + r.obj->path + ")";
         return r.obj->type;
     }
     case Value::Kind::Ref: return toString(*r.ref);
+    case Value::Kind::Pointer: {
+        std::ostringstream os;
+        os << "0x" << std::hex << reinterpret_cast<std::uintptr_t>(r.ref.get());
+        return os.str();
+    }
+    case Value::Kind::Deleted: return "<deleted>";
     }
     return "";
 }
@@ -876,6 +909,21 @@ Value invokeObject(const Value& receiver, const std::string& method,
 
     if (obj.type == "Exception")
         runtimeError("Exception nao tem o metodo '." + method + "()'");
+    if (obj.type == "Library") {
+        if (method == "close") {
+            if (obj.nativeHandle) {
+#ifdef _WIN32
+                FreeLibrary(static_cast<HMODULE>(obj.nativeHandle));
+#else
+                dlclose(obj.nativeHandle);
+#endif
+                obj.nativeHandle = nullptr;
+            }
+            obj.closed = true;
+            return Value::null();
+        }
+        runtimeError("o metodo '." + method + "()' nao existe em Library");
+    }
 
     runtimeError("o tipo '" + obj.type + "' nao tem o metodo '." + method +
                  "()'");
@@ -901,7 +949,73 @@ Value objectField(const Value& receiver, const std::string& field) {
                              obj.path + "'");
         return Value::integer(static_cast<std::int64_t>(n));
     }
+    if (obj.type == "Library" && (field == "name" || field == "path")) return Value::string(obj.path);
+    if (obj.type == "Library" && field == "closed") return Value::boolean(obj.closed);
     runtimeError("o campo '." + field + "' nao existe em " + obj.type);
+}
+
+static void* openNativeLibrary(const std::string& name) {
+#ifdef _WIN32
+    HMODULE h = LoadLibraryA(name.c_str());
+    if (!h) runtimeError("nao consegui carregar a biblioteca '" + name + "'");
+    return static_cast<void*>(h);
+#else
+    void* h = dlopen(name.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!h) {
+        const char* err = dlerror();
+        runtimeError("nao consegui carregar a biblioteca '" + name + "'" + (err ? std::string(": ") + err : ""));
+    }
+    return h;
+#endif
+}
+
+static void* resolveNativeSymbol(void* handle, const std::string& sym) {
+#ifdef _WIN32
+    FARPROC p = GetProcAddress(static_cast<HMODULE>(handle), sym.c_str());
+    if (!p) runtimeError("simbolo nao encontrado: " + sym);
+    return reinterpret_cast<void*>(p);
+#else
+    dlerror();
+    void* p = dlsym(handle, sym.c_str());
+    const char* err = dlerror();
+    if (err || !p) runtimeError("simbolo nao encontrado: " + sym + (err ? std::string(": ") + err : ""));
+    return p;
+#endif
+}
+
+Value foreignCall(const Value& base, const std::string& method, const std::vector<Value>& args) {
+    Object& obj = requireObject(base, "objeto");
+    if (obj.type != "Library")
+        runtimeError("chamada externa ':::' so funciona com LoadLibraryA");
+    if (obj.closed || !obj.nativeHandle)
+        runtimeError("a biblioteca '" + obj.path + "' ja foi fechada");
+    void* sym = resolveNativeSymbol(obj.nativeHandle, method);
+    // Convenio suportado (seguro/simples): funcoes C com 0..4 args inteiros/pointers e retorno long long.
+    // Ponteiros Djavi sao passados como endereco do Cell (uso baixo nivel).
+    using F0 = long long (*)();
+    using F1 = long long (*)(long long);
+    using F2 = long long (*)(long long,long long);
+    using F3 = long long (*)(long long,long long,long long);
+    using F4 = long long (*)(long long,long long,long long,long long);
+    auto argv = [&](std::size_t i)->long long {
+        if (i >= args.size()) return 0;
+        const Value& a = deref(args[i]);
+        if (a.kind == Value::Kind::Pointer) return static_cast<long long>(reinterpret_cast<std::intptr_t>(a.ref.get()));
+        if (isNumeric(a)) return static_cast<long long>(asInt(a));
+        if (a.kind == Value::Kind::String) return static_cast<long long>(reinterpret_cast<std::intptr_t>(a.s.c_str()));
+        if (a.kind == Value::Kind::Null) return 0;
+        runtimeError("argumento " + std::to_string(i+1) + " de '" + method + "' nao e suportado na chamada externa");
+    };
+    long long r = 0;
+    switch (args.size()) {
+        case 0: r = reinterpret_cast<F0>(sym)(); break;
+        case 1: r = reinterpret_cast<F1>(sym)(argv(0)); break;
+        case 2: r = reinterpret_cast<F2>(sym)(argv(0), argv(1)); break;
+        case 3: r = reinterpret_cast<F3>(sym)(argv(0), argv(1), argv(2)); break;
+        case 4: r = reinterpret_cast<F4>(sym)(argv(0), argv(1), argv(2), argv(3)); break;
+        default: runtimeError("chamada externa suporta no maximo 4 argumentos");
+    }
+    return Value::integer(static_cast<std::int64_t>(r));
 }
 
 Value nativeCall(const std::string& name, const std::vector<Value>& args) {
@@ -939,6 +1053,25 @@ Value nativeCall(const std::string& name, const std::vector<Value>& args) {
 #else
         unsetenv(key.c_str());
 #endif
+        return Value::null();
+    }
+
+    if (name == "hardware") {
+        checkArgs(args, 3, 3, "hardware");
+        std::int64_t valor = asInt(args[0]);
+        std::string reg = toString(args[1]);
+        static const char* regsOk[] = {"al","ah","ax","bl","bh","bx","cl","ch","cx","dl","dh","dx","si","di","bp","sp","eax","ebx","ecx","edx","esi","edi","ebp","esp","rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","flags","eflags","rflags",nullptr};
+        bool regOk = false;
+        for (int i=0; regsOk[i]; ++i) if (reg == regsOk[i]) { regOk = true; break; }
+        if (!regOk) runtimeError("registrador desconhecido em hardware(): " + reg);
+        static std::unordered_map<std::string, std::int64_t> regs;
+        regs[reg] = valor;
+        if (args[2].kind != Value::Kind::Null) {
+            std::int64_t intr = asInt(args[2]);
+            if (intr < 0 || intr > 0xFF) runtimeError("interrupcao invalida em hardware(): " + std::to_string(intr));
+            regs["__last_interrupt__"] = intr;
+            // Subconjunto seguro: BIOS real nao e chamada na VM Linux.
+        }
         return Value::null();
     }
 
@@ -1321,6 +1454,16 @@ private:
         double v = 0;
         std::memcpy(&v, &bits, sizeof(v));
         return v;
+    }
+
+    static constexpr const char* PTR_ERR =
+        "Amiguinho(a), você fez merda com um ponteiro! Evite usar isso, você não está em 1980!";
+
+    Value& pointerCell(const Value& v) {
+        const Value& r = deref(v);
+        if (r.kind != Value::Kind::Pointer || !r.ref) runtimeError(PTR_ERR);
+        if (r.ref->kind == Value::Kind::Deleted) runtimeError(PTR_ERR);
+        return *r.ref;
     }
 
     void recover(const std::string& message) {
@@ -1799,6 +1942,76 @@ private:
         case Op::ThreadStop: {
             Value v = pop();
             stopThread(asInt(v));
+            break;
+        }
+        case Op::AddrOf: {
+            Value v = pop();
+            if (v.kind != Value::Kind::Ref || !v.ref)
+                runtimeError(PTR_ERR);
+            push(Value::pointer(v.ref));
+            break;
+        }
+        case Op::Deref: {
+            Value v = pop();
+            const Value& r = deref(v);
+            if (r.kind == Value::Kind::Pointer) {
+                Value& cell = pointerCell(r); (void)cell;
+                push(Value::reference(r.ref));
+            } else {
+                runtimeError(PTR_ERR);
+            }
+            break;
+        }
+        case Op::DeleteRef: {
+            Value v = pop();
+            auto closeIfLibrary = [](Value& cell){
+                if (cell.kind == Value::Kind::Object && cell.obj && cell.obj->type == "Library" && cell.obj->nativeHandle) {
+#ifdef _WIN32
+                    FreeLibrary(static_cast<HMODULE>(cell.obj->nativeHandle));
+#else
+                    dlclose(cell.obj->nativeHandle);
+#endif
+                    cell.obj->nativeHandle = nullptr;
+                    cell.obj->closed = true;
+                }
+            };
+            if (v.kind == Value::Kind::Ref && v.ref) {
+                closeIfLibrary(*v.ref);
+                *v.ref = Value::deleted();
+            } else {
+                const Value& r = v; // don't deref-deleted
+                if (r.kind == Value::Kind::Pointer && r.ref) {
+                    if (r.ref->kind != Value::Kind::Deleted) closeIfLibrary(*r.ref);
+                    *r.ref = Value::deleted();
+                } else if (r.kind == Value::Kind::Ref && r.ref) {
+                    closeIfLibrary(*r.ref);
+                    *r.ref = Value::deleted();
+                } else {
+                    runtimeError(PTR_ERR);
+                }
+            }
+            break;
+        }
+        case Op::LoadLibrary: {
+            Value name = pop();
+            ObjectPtr obj = std::make_shared<Object>();
+            obj->type = "Library";
+            obj->path = toString(name);
+            obj->closed = false;
+            obj->nativeHandle = openNativeLibrary(obj->path);
+            push(Value::object(obj));
+            break;
+        }
+        case Op::ForeignCall: {
+            std::uint32_t nameIdx = readU32(code, f.pc);
+            std::uint32_t argc = readU32(code, f.pc);
+            if (nameIdx >= program_->strings.size())
+                runtimeError("metodo externo invalido no bytecode");
+            std::vector<Value> args(argc);
+            for (std::uint32_t i = 0; i < argc; ++i)
+                args[argc - 1 - i] = pop();
+            Value base = pop();
+            push(foreignCall(base, program_->strings[nameIdx], args));
             break;
         }
         case Op::TryBegin: {

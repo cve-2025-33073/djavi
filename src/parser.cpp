@@ -90,6 +90,10 @@ Type Parser::parseType() {
     Type t;
     t.base = advance().text;
     t.isAuto = (t.base == "auto");
+    while (check("*")) {
+        advance();
+        ++t.pointerDepth;
+    }
     while (check("[") && peekAt(1).is("]")) {
         advance();
         advance();
@@ -123,6 +127,7 @@ bool Parser::looksLikeVarDecl() const {
         return false;
 
     ++i;
+    while (i < toks_.size() && toks_[i].is("*")) ++i;
     while (i + 1 < toks_.size() && toks_[i].is("[") && toks_[i + 1].is("]"))
         i += 2;
     return i < toks_.size() && toks_[i].kind == TokKind::Identifier;
@@ -524,6 +529,15 @@ StmtPtr Parser::parseStatement() {
     if (check("switch")) return parseSwitch();
     if (check("try")) return parseTry();
     if (check("throw")) return parseThrow();
+    if (check("delete")) {
+        auto s = std::make_unique<DeleteStmt>();
+        s->line = sl;
+        s->col = sc;
+        match("delete");
+        s->target = parseExpression();
+        expect(";", "esperava ';' depois de 'delete'");
+        return s;
+    }
     if (check("return")) return parseReturn();
 
     if (match("break")) {
@@ -635,7 +649,8 @@ ExprPtr Parser::parseBinary(int minPrec) {
 ExprPtr Parser::parseUnary() {
     if (cur().kind == TokKind::Punct &&
         (cur().text == "!" || cur().text == "-" || cur().text == "+" ||
-         cur().text == "~" || cur().text == "++" || cur().text == "--")) {
+         cur().text == "~" || cur().text == "++" || cur().text == "--" ||
+         cur().text == "&" || cur().text == "*")) {
         auto u = std::make_unique<Unary>();
         u->line = cur().line;
         u->col = cur().col;
@@ -679,6 +694,15 @@ ExprPtr Parser::parsePostfix() {
             ix->index = parseExpression();
             expect("]", "esperava ']' para fechar o indice");
             e = std::move(ix);
+        } else if (check(":::")) {
+            auto fc = std::make_unique<ForeignCall>();
+            fc->line = e->line;
+            fc->col = e->col;
+            fc->base = std::move(e);
+            advance(); // :::
+            fc->name = expectIdent("esperava o nome do metodo depois de ':::'");
+            fc->args = parseArguments();
+            e = std::move(fc);
         } else if (match(".")) {
             auto m = std::make_unique<Member>();
             m->line = e->line;

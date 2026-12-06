@@ -541,6 +541,16 @@ void FnCompiler::compileUnary(const Unary& u) {
         return;
     }
 
+    if (u.op == "&") {
+        compileLValue(*u.operand);
+        emit(bc::Op::AddrOf);
+        return;
+    }
+    if (u.op == "*") {
+        compileExpr(*u.operand);
+        emit(bc::Op::Deref);
+        return;
+    }
     compileExpr(*u.operand);
     if (u.op == "!") {
         emit(bc::Op::Not);
@@ -607,6 +617,23 @@ void FnCompiler::compileCall(const Call& c) {
             if (!c.args.empty())
                 error("readln nao espera argumentos", c.line, c.col);
             emit(bc::Op::ReadLine);
+            return;
+        }
+        if (name == "hardware") {
+            if (c.args.size() < 2 || c.args.size() > 3)
+                error("hardware espera 2 ou 3 argumentos (valor, registrador[, interrupcao])", c.line, c.col);
+            for (const auto& a : c.args) compileExpr(*a);
+            if (c.args.size() == 2) { emit(bc::Op::PushNull); }
+            emit(bc::Op::NativeCall);
+            emitU32(intern("hardware"));
+            emitU32(3);
+            return;
+        }
+        if (name == "LoadLibraryA" || name == "LoadLibrary") {
+            if (c.args.size() != 1)
+                error("LoadLibraryA espera exatamente 1 argumento (nome da biblioteca)", c.line, c.col);
+            compileExpr(*c.args[0]);
+            emit(bc::Op::LoadLibrary);
             return;
         }
         if (name == "strip" || name == "stripLeft" || name == "stripRight" ||
@@ -891,6 +918,14 @@ void FnCompiler::compileExpr(const Expr& e) {
         compileUnary(*x);
         return;
     }
+    if (auto* x = dynamic_cast<const ForeignCall*>(&e)) {
+        compileExpr(*x->base);
+        for (const auto& a : x->args) compileExpr(*a);
+        emit(bc::Op::ForeignCall);
+        emitU32(intern(x->name));
+        emitU32(static_cast<std::uint32_t>(x->args.size()));
+        return;
+    }
     if (auto* x = dynamic_cast<const Binary*>(&e)) {
         compileBinaryOp(*x);
         return;
@@ -980,6 +1015,13 @@ void FnCompiler::compileLValue(const Expr& e) {
         compileExpr(*x->index);
         emit(bc::Op::IndexRef);
         return;
+    }
+    if (auto* x = dynamic_cast<const Unary*>(&e)) {
+        if (x->op == "*" && x->prefix) {
+            compileExpr(*x->operand);
+            emit(bc::Op::Deref);
+            return;
+        }
     }
     if (auto* x = dynamic_cast<const Member*>(&e)) {
         std::string qname;
@@ -1330,6 +1372,29 @@ void FnCompiler::compileStmt(const Stmt& s) {
     if (auto* x = dynamic_cast<const ThrowStmt*>(&s)) {
         compileExpr(*x->value);
         emit(bc::Op::Throw);
+        return;
+    }
+    if (auto* d = dynamic_cast<const DeleteStmt*>(&s)) {
+        auto* id = dynamic_cast<const Ident*>(d->target.get());
+        if (id) {
+            std::uint32_t slot = 0;
+            if (lookupLocal(id->name, slot)) {
+                emit(bc::Op::LoadLocalRef);
+                emitU32(slot);
+                emit(bc::Op::DeleteRef);
+                return;
+            }
+            std::string q = g_.resolveGlobal(prefix_, id->name);
+            auto it = g_.globalIndex_.find(q);
+            if (!q.empty() && it != g_.globalIndex_.end()) {
+                emit(bc::Op::LoadGlobalRef);
+                emitU32(g_.globals_[it->second].id);
+                emit(bc::Op::DeleteRef);
+                return;
+            }
+        }
+        compileExpr(*d->target);
+        emit(bc::Op::DeleteRef);
         return;
     }
     if (auto* r = dynamic_cast<const ReturnStmt*>(&s)) {

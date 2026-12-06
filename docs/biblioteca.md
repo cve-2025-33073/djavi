@@ -294,7 +294,27 @@ writeln(environment.get("DJAVI_DEBUG"));
 environment.remove("DJAVI_DEBUG");
 ```
 
-## 7. Limitações atuais
+## 7. Baixo nível (subconjunto seguro)
+
+```d
+int foo = 51;
+int* pt = &foo;      // ponteiro para a variável
+writeln(*pt);        // 51
+*pt = 77;            // altera foo
+delete pt;           // invalida o alvo
+```
+
+- `&var` obtém um ponteiro (handle) para a variável; `*pt` lê/escreve o alvo.
+- `delete` invalida o alvo; usar depois disso (ou ponteiro inválido) gera a
+  exceção: `Amiguinho(a), você fez merda com um ponteiro! Evite usar isso, você não está em 1980!` (capturável por `try/catch`).
+- `hardware(valor, registrador, interrupcaoOpcional)`: valida/atribui um
+  registrador simulado (ex.: `"ah"`). No modo seguro da VM Linux não chama
+  interrupção real de BIOS; registrador/interrupção inválidos geram exceção.
+- `LoadLibraryA("lib.so")` carrega biblioteca nativa; chamada externa usa
+  `lib:::simbolo(args...)` (convenção C simples, até 4 args inteiros/ponteiro,
+  retorno inteiro). `delete lib;` libera o handle.
+
+## 8. Limitações atuais
 
 - `File`, `TcpSocket` e `Exception` são objetos nativos embutidos, não
   classes definidas pelo usuário.

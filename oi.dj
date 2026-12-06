@@ -1,0 +1,7 @@
+void main(){
+  int a = 30;
+  int *p = &a;
+  a = 40;
+  writeln( *p );
+
+}

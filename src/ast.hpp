@@ -21,6 +21,7 @@ namespace djavi {
 struct Type {
     std::string base;   // nome base do tipo ("int", "string", ...)
     int arrayDepth = 0; // quantidade de "[]" depois do tipo
+    int pointerDepth = 0; // quantidade de '*' depois do tipo
     bool isAuto = false;
 
     bool empty() const { return base.empty(); }
@@ -121,6 +122,12 @@ struct Member : Expr {
     std::string name;
 };
 
+struct ForeignCall : Expr {
+    ExprPtr base;
+    std::string name;
+    std::vector<ExprPtr> args;
+};
+
 struct Ternary : Expr {
     ExprPtr cond, a, b;
 };
@@ -212,6 +219,10 @@ struct TryCatchStmt : Stmt {
 
 struct ThrowStmt : Stmt {
     ExprPtr value;
+};
+
+struct DeleteStmt : Stmt {
+    ExprPtr target;
 };
 
 struct BreakStmt : Stmt {};

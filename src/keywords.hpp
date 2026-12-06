@@ -17,7 +17,7 @@ inline bool isDKeyword(const std::string& s) {
         "abstract", "alias", "align", "asm", "assert", "auto", "body",
         "bool", "break", "byte", "case", "cast", "catch", "cdouble",
         "cent", "cfloat", "char", "class", "const", "continue", "creal",
-        "dchar", "debug", "default", "delegate", "delete", "deprecated",
+        "dchar", "debug", "default", "delegate", "deprecated",
         "do", "double", "else", "enum", "export", "extern", "false",
         "final", "finally", "float", "for", "foreach", "foreach_reverse",
         "function", "goto", "idouble", "if", "ifloat", "immutable",
