@@ -624,6 +624,26 @@ void FnCompiler::compileCall(const Call& c) {
             emit(op);
             return;
         }
+        if (name == "indexOf" || name == "canFind") {
+            if (c.args.size() != 2)
+                error("a funcao '" + name + "' espera exatamente 2 argumentos",
+                      c.line, c.col);
+            compileExpr(*c.args[0]);
+            compileExpr(*c.args[1]);
+            emit(name == "indexOf" ? bc::Op::StringIndexOf
+                                   : bc::Op::StringCanFind);
+            return;
+        }
+        if (name == "replace") {
+            if (c.args.size() != 3)
+                error("a funcao 'replace' espera exatamente 3 argumentos",
+                      c.line, c.col);
+            compileExpr(*c.args[0]);
+            compileExpr(*c.args[1]);
+            compileExpr(*c.args[2]);
+            emit(bc::Op::StringReplace);
+            return;
+        }
         if (isBuiltinObjectName(name)) {
             for (const auto& a : c.args) compileExpr(*a);
             emit(bc::Op::NewObject);
@@ -644,6 +664,53 @@ void FnCompiler::compileCall(const Call& c) {
     if (auto* m = dynamic_cast<const Member*>(c.callee.get())) {
         std::string fullName;
         if (flattenCalleeName(c.callee.get(), fullName)) {
+            if (fullName == "Thread.sleep" || fullName == "std.concurrency.Thread.sleep") {
+                if (c.args.size() != 1)
+                    error("Thread.sleep espera exatamente 1 argumento (milessegundos)", c.line, c.col);
+                compileExpr(*c.args[0]);
+                emit(bc::Op::ThreadSleep);
+                emit(bc::Op::PushNull);
+                return;
+            }
+            if (fullName == "Thread.stop" || fullName == "std.concurrency.Thread.stop") {
+                if (c.args.size() != 1)
+                    error("Thread.stop espera exatamente 1 argumento (handler)", c.line, c.col);
+                compileExpr(*c.args[0]);
+                emit(bc::Op::ThreadStop);
+                emit(bc::Op::PushNull);
+                return;
+            }
+            if (fullName == "Thread.start" || fullName == "std.concurrency.Thread.start") {
+                if (c.args.size() != 1)
+                    error("Thread.start espera exatamente 1 argumento (chamada de funcao)", c.line, c.col);
+                auto* inner = dynamic_cast<const Call*>(c.args[0].get());
+                if (!inner)
+                    error("Thread.start espera uma chamada de funcao, por exemplo: Thread.start(tarefa())", c.line, c.col);
+                std::string callee;
+                auto* iid = dynamic_cast<const Ident*>(inner->callee.get());
+                if (iid) callee = iid->name;
+                else if (!flattenCalleeName(inner->callee.get(), callee))
+                    error("Thread.start espera uma chamada de funcao pelo nome", c.line, c.col);
+                std::string qn = g_.resolveFunc(prefix_, callee);
+                auto fit = g_.funcIndex_.find(qn);
+                if (qn.empty() || fit == g_.funcIndex_.end())
+                    error("nao encontrei a funcao '" + callee + "' para iniciar na thread", c.line, c.col);
+                const auto& fs = g_.funcs_[fit->second];
+                const FuncDecl& fdecl = *fs.decl;
+                if (!fdecl.body || fdecl.prototype)
+                    error("a funcao '" + callee + "' nao tem corpo", c.line, c.col);
+                if (inner->args.size() > fdecl.params.size())
+                    error("argumentos demais para '" + callee + "'", c.line, c.col);
+                for (std::size_t i = 0; i < inner->args.size(); ++i) {
+                    if (fdecl.params[i].byRef)
+                        error("Thread.start nao suporta argumentos por referencia (global)", c.line, c.col);
+                    compileExpr(*inner->args[i]);
+                }
+                emit(bc::Op::ThreadStart);
+                emitU32(fs.id);
+                emitU32(static_cast<std::uint32_t>(inner->args.size()));
+                return;
+            }
             std::string native;
             if (nativeCallName(fullName, native)) {
                 for (const auto& a : c.args) compileExpr(*a);
@@ -671,6 +738,28 @@ void FnCompiler::compileCall(const Call& c) {
                       c.line, c.col);
             compileExpr(*m->base);
             emit(op);
+            return;
+        }
+
+        if (m->name == "indexOf" || m->name == "canFind") {
+            if (c.args.size() != 1)
+                error("o metodo '." + m->name +
+                          "()' espera exatamente 1 argumento",
+                      c.line, c.col);
+            compileExpr(*m->base);
+            compileExpr(*c.args[0]);
+            emit(m->name == "indexOf" ? bc::Op::StringIndexOf
+                                      : bc::Op::StringCanFind);
+            return;
+        }
+        if (m->name == "replace") {
+            if (c.args.size() != 2)
+                error("o metodo '.replace()' espera exatamente 2 argumentos",
+                      c.line, c.col);
+            compileExpr(*m->base);
+            compileExpr(*c.args[0]);
+            compileExpr(*c.args[1]);
+            emit(bc::Op::StringReplace);
             return;
         }
     }

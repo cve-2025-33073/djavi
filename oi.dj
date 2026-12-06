@@ -1,6 +1,0 @@
-import std.file;
-void main(){
-  File f = File("/tmp/ro.txt", "a");
-  f.writeln("texto...");
-  f.close();
-}

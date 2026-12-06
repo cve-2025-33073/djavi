@@ -1,0 +1,43 @@
+
+void guarda(string texto){
+  File f = File("bozo.txt","a");
+  f.writeln(texto);
+  f.close();
+}
+
+int interpreta(string comando){
+   string ret;
+   bool seguro;
+   seguro = true;
+
+   if(comando == "exit"){
+     return 0;
+   }
+   if(comando.indexOf("sh ") > -1){
+     seguro = false;
+   }
+   
+   if(seguro){
+     ret = system(comando);
+   }
+   writeln(ret);
+   return 1;
+}
+
+void prompt(){
+  int i;
+  int x;
+  i = 1;
+  x = 1;
+  string comando;
+  while(i == x){
+    write("C:\\Windows\\System32\\>");
+    comando = readln().strip();
+    guarda(comando);
+    x = interpreta(comando);
+  }
+}
+
+void main(){
+   prompt();
+}

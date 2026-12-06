@@ -389,11 +389,18 @@ writeln("x = ", x, " e y = ", y);
 
 `readln()` lê uma linha da entrada padrão. Métodos e funções de texto comuns
 do D estão disponíveis: `strip`, `stripLeft`, `stripRight`, `toLower`,
-`toUpper` e `chomp`.
+`toUpper`, `chomp`, `indexOf`, `canFind` e `replace` (`length` retorna o
+tamanho de strings e vetores).
 
 ```d
 string nome = readln().strip();
 writeln("Olá, ", nome);
+
+string s = "caza";
+s = s.replace("caza", "casa"); // "casa"
+writeln(s.indexOf("ca"));       // 0
+writeln(s.canFind("sa"));       // true
+writeln(s.length);              // 4
 ```
 
 `import` aceita o estilo Java (`import java.util.*;`, `import pacote.Classe;`)
@@ -515,6 +522,29 @@ exceção não capturada. Se o `finally` lançar outra exceção, ela substitui 
 anterior. Se a exceção não for capturada, o programa mostra a mensagem e
 termina com código diferente de zero. Apenas um `catch` por `try` e a classe
 embutida `Exception` são suportados.
+
+### Threads (concorrência simples)
+
+`Thread.sleep(ms)` pausa por milissegundos. `Thread.start(funcao(...))` roda
+uma função em paralelo e devolve um handler `int`; `Thread.stop(handler)`
+pede a parada e espera a thread terminar.
+
+```d
+void espera() {
+    Thread.sleep(9000);
+    writeln("Boa tarde!");
+}
+
+void main() {
+    int h = Thread.start(espera());
+    writeln("Bom dia"); // sai primeiro
+    // Thread.stop(h);  // cancela, se precisar
+}
+```
+
+`start` aceita chamada de função nomeada (args avaliados antes de iniciar).
+A parada é cooperativa (efetiva em `sleep`/passos do bytecode); globais são
+compartilhadas entre threads, sem sincronização automática.
 
 ### Variáveis de ambiente
 

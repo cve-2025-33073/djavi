@@ -107,6 +107,12 @@ enum class Op : std::uint8_t {
     TryBegin,
     TryEnd,
     Throw,
+    StringIndexOf,
+    StringCanFind,
+    StringReplace,
+    ThreadSleep,
+    ThreadStart,
+    ThreadStop,
 };
 
 struct FunctionInfo {

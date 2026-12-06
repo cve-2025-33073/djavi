@@ -26,6 +26,10 @@
 #include <string>
 #include <system_error>
 #include <vector>
+#include <thread>
+#include <chrono>
+#include <atomic>
+#include <mutex>
 
 #ifndef _WIN32
 #include <arpa/inet.h>
@@ -1069,6 +1073,7 @@ public:
         globals_.reserve(program.globals.size());
         for (std::size_t i = 0; i < program.globals.size(); ++i)
             globals_.push_back(makeCell(Value::null()));
+        joinFinishedThreads();
 
         std::vector<Value> none;
         (void)callRoot(0, none);
@@ -1082,6 +1087,20 @@ public:
         }
 
         Value result = callRoot(program.entry, mainArgs);
+        {
+            std::vector<std::shared_ptr<ThreadInfo>> toJoin;
+            {
+                std::lock_guard<std::mutex> lock(threadsMutex_);
+                for (auto& t : threads_) {
+                    if (t) { t->stop = true; if (t->th.joinable()) toJoin.push_back(t); }
+                }
+            }
+            for (auto& t : toJoin) {
+                if (t->th.joinable()) t->th.join();
+                t->done = true;
+            }
+        }
+        joinFinishedThreads();
         const Value& r = deref(result);
         if (r.kind == Value::Kind::Int) return static_cast<int>(r.i);
         if (r.kind == Value::Kind::Bool) return r.b ? 1 : 0;
@@ -1103,11 +1122,94 @@ private:
         std::size_t catchPc = 0;
     };
 
+    struct ThreadInfo {
+        std::thread th;
+        std::atomic<bool> stop{false};
+        std::atomic<bool> done{false};
+    };
+
     const djavi::bc::Program* program_ = nullptr;
     std::vector<Cell> globals_;
     std::vector<Value> stack_;
     std::vector<Frame> frames_;
     std::vector<Handler> handlers_;
+    std::mutex threadsMutex_;
+    std::vector<std::shared_ptr<ThreadInfo>> threads_;
+
+    void joinFinishedThreads() {
+        std::vector<std::shared_ptr<ThreadInfo>> toJoin;
+        {
+            std::lock_guard<std::mutex> lock(threadsMutex_);
+            for (auto& t : threads_) {
+                if (t && t->done && t->th.joinable()) toJoin.push_back(t);
+            }
+        }
+        for (auto& t : toJoin) {
+            if (t->th.joinable()) t->th.join();
+        }
+    }
+
+    std::int64_t startThread(std::uint32_t funcId, std::vector<Value> args) {
+        if (funcId >= program_->functions.size())
+            runtimeError("funcao invalida para thread");
+        auto info = std::make_shared<ThreadInfo>();
+        std::weak_ptr<ThreadInfo> weak = info;
+        const djavi::bc::Program* prog = program_;
+        auto globals = globals_;
+        info->th = std::thread([weak, prog, globals, funcId, args]() mutable {
+            try {
+                VM vm;
+                vm.runThread(*prog, globals, funcId, args, weak);
+            } catch (...) {
+            }
+            if (auto p = weak.lock()) p->done = true;
+        });
+        std::lock_guard<std::mutex> lock(threadsMutex_);
+        for (std::size_t i = 0; i < threads_.size(); ++i) {
+            if (!threads_[i] || (threads_[i]->done && !threads_[i]->th.joinable())) {
+                threads_[i] = info;
+                return static_cast<std::int64_t>(i);
+            }
+        }
+        threads_.push_back(info);
+        return static_cast<std::int64_t>(threads_.size() - 1);
+    }
+
+    void stopThread(std::int64_t id) {
+        std::shared_ptr<ThreadInfo> t;
+        {
+            std::lock_guard<std::mutex> lock(threadsMutex_);
+            if (id < 0 || static_cast<std::size_t>(id) >= threads_.size() || !threads_[static_cast<std::size_t>(id)])
+                runtimeError("handler de thread invalido: " + std::to_string(id));
+            t = threads_[static_cast<std::size_t>(id)];
+        }
+        t->stop = true;
+        if (t->th.joinable()) t->th.join();
+        t->done = true;
+        joinFinishedThreads();
+    }
+
+    void runThread(const djavi::bc::Program& program, std::vector<Cell> globals,
+                   std::uint32_t funcId, const std::vector<Value>& args,
+                   std::weak_ptr<ThreadInfo> control) {
+        program_ = &program;
+        globals_ = std::move(globals);
+        threadControl_ = control;
+        threaded_ = true;
+        (void)callRoot(funcId, args);
+    }
+
+    void checkThreadStop() {
+        if (!threaded_) return;
+        if (auto p = threadControl_.lock()) {
+            if (p->stop) throw VmException("__thread_stop__");
+        } else {
+            throw VmException("__thread_stop__");
+        }
+    }
+
+    std::weak_ptr<ThreadInfo> threadControl_;
+    bool threaded_ = false;
 
     Value pop() {
         if (stack_.empty()) runtimeError("pilha vazia");
@@ -1171,7 +1273,15 @@ private:
         std::size_t depth = frames_.size();
         std::size_t base = stack_.size();
         pushFrame(id, args);
-        while (frames_.size() > depth) step();
+        while (frames_.size() > depth) {
+            try {
+                checkThreadStop();
+                dispatch();
+            } catch (const VmException& e) {
+                if (threaded_ && e.message == "__thread_stop__") return Value::null();
+                recover(e.message);
+            }
+        }
         if (stack_.size() <= base) return Value::null();
         Value r = stack_.back();
         stack_.pop_back();
@@ -1569,6 +1679,53 @@ private:
             push(Value::string(chompCopy(toString(v))));
             break;
         }
+        case Op::StringIndexOf: {
+            Value needle = pop();
+            Value hay = pop();
+            std::string hs = toString(hay);
+            std::string ns = toString(needle);
+            std::string::size_type pos = hs.find(ns);
+            if (pos == std::string::npos)
+                push(Value::integer(-1));
+            else
+                push(Value::integer(static_cast<std::int64_t>(pos)));
+            break;
+        }
+        case Op::StringCanFind: {
+            Value needle = pop();
+            Value hay = pop();
+            std::string hs = toString(hay);
+            std::string ns = toString(needle);
+            push(Value::boolean(hs.find(ns) != std::string::npos));
+            break;
+        }
+        case Op::StringReplace: {
+            Value repl = pop();
+            Value needle = pop();
+            Value hay = pop();
+            std::string s = toString(hay);
+            std::string from = toString(needle);
+            std::string to = toString(repl);
+            if (from.empty()) {
+                push(Value::string(s));
+                break;
+            }
+            std::string out;
+            out.reserve(s.size());
+            std::string::size_type start = 0;
+            while (true) {
+                std::string::size_type pos = s.find(from, start);
+                if (pos == std::string::npos) {
+                    out.append(s, start, std::string::npos);
+                    break;
+                }
+                out.append(s, start, pos - start);
+                out.append(to);
+                start = pos + from.size();
+            }
+            push(Value::string(out));
+            break;
+        }
         case Op::NewObject: {
             std::uint32_t nameIdx = readU32(code, f.pc);
             std::uint32_t argc = readU32(code, f.pc);
@@ -1609,6 +1766,39 @@ private:
             for (std::uint32_t i = 0; i < argc; ++i)
                 args[argc - 1 - i] = pop();
             push(nativeCall(program_->strings[nameIdx], args));
+            break;
+        }
+        case Op::ThreadSleep: {
+            Value v = pop();
+            std::int64_t ms = asInt(v);
+            if (ms < 0) ms = 0;
+            if (threaded_) {
+                auto start = std::chrono::steady_clock::now();
+                while (true) {
+                    checkThreadStop();
+                    auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - start).count();
+                    std::int64_t remain = ms - elapsed;
+                    if (remain <= 0) break;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(remain > 20 ? 20 : remain));
+                }
+            } else {
+                std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+            }
+            break;
+        }
+        case Op::ThreadStart: {
+            std::uint32_t fnId = readU32(code, f.pc);
+            std::uint32_t argc = readU32(code, f.pc);
+            std::vector<Value> args(argc);
+            for (std::uint32_t i = 0; i < argc; ++i)
+                args[argc - 1 - i] = pop();
+            push(Value::integer(startThread(fnId, std::move(args))));
+            break;
+        }
+        case Op::ThreadStop: {
+            Value v = pop();
+            stopThread(asInt(v));
             break;
         }
         case Op::TryBegin: {

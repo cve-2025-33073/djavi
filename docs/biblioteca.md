@@ -1,8 +1,8 @@
 # Djavi — Biblioteca embutida e imports por pasta
 
 Este guia cobre os recursos prontos do Djavi que não exigem bibliotecas
-externas: importação de arquivos/pastas, arquivos, sockets TCP, exceções e
-variáveis de ambiente.
+externas: importação de arquivos/pastas, arquivos, sockets TCP, exceções,
+threads e variáveis de ambiente.
 
 > Autor: JavaNunes Rosenberg `<javanunes@gmail.com>` — 05/12/2026 — GPLv2
 
@@ -246,7 +246,32 @@ O Djavi transforma em exceção os erros de execução, incluindo:
 Se ninguém capturar, a VM mostra `Erro em tempo de execucao: ...` e termina
 com código 1, depois de executar os `finally` pendentes.
 
-## 5. Variáveis de ambiente
+## 5. Threads (concorrência simples)
+
+```d
+void espera() {
+    Thread.sleep(200);
+    writeln("pronto");
+}
+
+void main() {
+    int h = Thread.start(espera()); // roda em paralelo
+    writeln("agora");               // não espera a thread
+    Thread.sleep(300);
+    // Thread.stop(h);              // cancela e espera terminar
+}
+```
+
+- `Thread.sleep(ms)`: pausa a execução por `ms` milissegundos (`int`).
+- `Thread.start(funcao(...))`: inicia uma função nomeada em outra thread e
+  retorna um handler `int`. Os argumentos são avaliados antes do início.
+- `Thread.stop(handler)`: sinaliza parada e aguarda a thread.
+- A parada é cooperativa (checada entre passos do bytecode e durante
+  `sleep`); chamada nativa bloqueante não é interrompida.
+- Globais são compartilhadas entre threads, sem sincronização automática;
+  argumentos por referência (`global`) não são suportados em `start`.
+
+## 6. Variáveis de ambiente
 
 ```d
 string rota = environment.get("HOME");
@@ -269,7 +294,7 @@ writeln(environment.get("DJAVI_DEBUG"));
 environment.remove("DJAVI_DEBUG");
 ```
 
-## 6. Limitações atuais
+## 7. Limitações atuais
 
 - `File`, `TcpSocket` e `Exception` são objetos nativos embutidos, não
   classes definidas pelo usuário.
