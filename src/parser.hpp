@@ -4,7 +4,7 @@
 //
 //  Le a lista de tokens e monta a AST. Tambem entende a interpolacao de
 //  textos "{$variavel}" e os comandos internos __time__, __os__, __cpu__,
-//  __file__ e __line__.
+//  __file__, __line__ e __me__.
 // ============================================================================
 #ifndef DJAVI_PARSER_HPP
 #define DJAVI_PARSER_HPP

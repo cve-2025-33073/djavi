@@ -292,17 +292,20 @@ Estes nomes especiais são reconhecidos pelo compilador e produzem valores:
 | `__cpu__` | `string` | Nome do processador hospedeiro. |
 | `__file__` | `string` | Nome do arquivo `.dj`. |
 | `__line__` | inteiro | Número da linha atual no `.dj`. |
+| `__me__` | `string` | Caminho absoluto do executável em execução. |
 
 ```d
 writeln("Agora: ", __time__);
 writeln("Sistema: ", __os__);
 writeln("CPU: ", __cpu__);
+writeln("Executável: ", __me__);
 ```
 
 ## Tipos reservados
 
 `void`, `bool`, `char`, `byte`, `ubyte`, `short`, `ushort`, `int`, `uint`,
-`long`, `ulong`, `float`, `double`, `real`, `string`, `size_t`, `auto`.
+`long`, `ulong`, `float`, `double`, `real`, `string`, `json`, `size_t`,
+`auto`.
 
 Apelidos: `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`,
 `uint64`, `float32`, `float64`.
@@ -338,11 +341,21 @@ writeln(nome.toUpper());
 ```
 
 `system` executa um comando do sistema operacional e devolve sua saída padrão
-como texto:
+como texto. Se o comando não existir, devolve `""` sem imprimir erros:
 
 ```d
 string saida = system("echo ola");
 writeln(saida.strip());
+```
+
+`getJson(url, caminho)` consulta um JSON remoto e devolve o valor indicado
+pelo caminho (`root.campo[0]`). O valor guarda o código HTTP, consultável com
+`.status()`:
+
+```d
+string nome = getJson("http://servidor/json", "root.nome");
+auto idade = getJson("http://servidor/json", "root.idade");
+writeln(nome, " ", idade.status());
 ```
 
 ## Operadores

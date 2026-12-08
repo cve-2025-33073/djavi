@@ -59,6 +59,9 @@ namespace {
 
 using djavi::bc::Op;
 
+// Caminho absoluto do executavel atual (comando interno __me__).
+std::string g_selfPath;
+
 struct Value;
 using Cell = std::shared_ptr<Value>;
 
@@ -120,6 +123,8 @@ struct Value {
     std::int64_t i = 0;
     double f = 0.0;
     std::uint32_t c = 0;
+    // Codigo HTTP associado a um valor vindo de getJson() (0 se nao houver).
+    std::int64_t status = 0;
     std::string s;
     std::shared_ptr<Array> arr;
     ObjectPtr obj;
@@ -443,8 +448,16 @@ std::string nowString() {
 }
 
 std::string runCommand(const std::string& command) {
-    FILE* pipe = DJAVI_POPEN(command.c_str(), "r");
-    if (!pipe) runtimeError("nao consegui executar o comando: " + command);
+    // system() devolve apenas a saida padrao e nunca imprime nada na tela.
+    // Redirecionar o stderr evita mensagens como "sh: 1: ... not found"
+    // quando o comando pedido nao existe.
+#ifdef _WIN32
+    std::string full = command + " 2>NUL";
+#else
+    std::string full = command + " 2>/dev/null";
+#endif
+    FILE* pipe = DJAVI_POPEN(full.c_str(), "r");
+    if (!pipe) return "";
 
     std::string output;
     char buf[4096];
@@ -689,6 +702,599 @@ std::string socketErrorText() {
 #else
     return std::strerror(errno);
 #endif
+}
+
+// ---------------------------------------------------------------------------
+// getJson(): cliente HTTP(S) minimo, leitor de JSON e navegacao por caminho.
+// Caminhos usam pontos e indices, por exemplo "root.casadocom.bolsas[1].nome".
+// ---------------------------------------------------------------------------
+struct HttpResponse {
+    int status = 0;
+    std::string body;
+};
+
+std::string shellQuoteArg(const std::string& s) {
+#ifdef _WIN32
+    std::string r = "\"";
+    for (char c : s) {
+        if (c == '"') r += "\\\"";
+        else r += c;
+    }
+    r += "\"";
+    return r;
+#else
+    std::string r = "'";
+    for (char c : s) {
+        if (c == '\'') r += "'\\''";
+        else r += c;
+    }
+    r += "'";
+    return r;
+#endif
+}
+
+bool parseUrl(const std::string& url, std::string& scheme, std::string& host,
+              int& port, std::string& path) {
+    std::size_t p = url.find("://");
+    if (p == std::string::npos) return false;
+    scheme = lowerCopy(url.substr(0, p));
+    std::size_t start = p + 3;
+    std::size_t slash = url.find('/', start);
+    std::string authority =
+        slash == std::string::npos ? url.substr(start)
+                                   : url.substr(start, slash - start);
+    path = slash == std::string::npos ? "/" : url.substr(slash);
+    if (authority.empty()) return false;
+
+    std::size_t at = authority.rfind('@');
+    if (at != std::string::npos) authority = authority.substr(at + 1);
+
+    port = 0;
+    if (!authority.empty() && authority[0] == '[') {
+        std::size_t close = authority.find(']');
+        if (close == std::string::npos) return false;
+        host = authority.substr(1, close - 1);
+        if (close + 1 < authority.size() && authority[close + 1] == ':')
+            port = std::atoi(authority.c_str() + close + 2);
+    } else {
+        std::size_t colon = authority.rfind(':');
+        if (colon != std::string::npos) {
+            host = authority.substr(0, colon);
+            port = std::atoi(authority.c_str() + colon + 1);
+        } else {
+            host = authority;
+        }
+    }
+    if (host.empty()) return false;
+    if (port == 0) port = (scheme == "https") ? 443 : 80;
+    if (path.empty()) path = "/";
+    return scheme == "http" || scheme == "https";
+}
+
+std::string decodeChunked(const std::string& in) {
+    std::string out;
+    std::size_t i = 0;
+    while (i < in.size()) {
+        std::size_t lineEnd = in.find("\r\n", i);
+        if (lineEnd == std::string::npos) break;
+        std::string hex = stripCopy(in.substr(i, lineEnd - i));
+        std::size_t semi = hex.find(';');
+        if (semi != std::string::npos) hex = hex.substr(0, semi);
+        if (hex.empty()) break;
+        char* end = nullptr;
+        unsigned long n = std::strtoul(hex.c_str(), &end, 16);
+        if (end == hex.c_str()) break;
+        i = lineEnd + 2;
+        if (n == 0) break;
+        if (i + n > in.size()) n = in.size() - i;
+        out.append(in, i, n);
+        i += n;
+        if (i + 1 < in.size() && in[i] == '\r' && in[i + 1] == '\n') i += 2;
+    }
+    return out;
+}
+
+HttpResponse httpGetPlain(const std::string& host, int port,
+                          const std::string& path) {
+    ensureNetwork();
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* found = nullptr;
+    std::string portStr = std::to_string(port);
+    int rc = getaddrinfo(host.c_str(), portStr.c_str(), &hints, &found);
+    if (rc != 0)
+        runtimeError("getJson: nao consegui resolver o host '" + host + "': " +
+                     gai_strerror(rc));
+
+    DJAVI_SOCKET s = DJAVI_INVALID_SOCKET;
+    for (addrinfo* a = found; a; a = a->ai_next) {
+        DJAVI_SOCKET cand =
+            ::socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+        if (cand == DJAVI_INVALID_SOCKET) continue;
+        if (::connect(cand, a->ai_addr, static_cast<int>(a->ai_addrlen)) == 0) {
+            s = cand;
+            break;
+        }
+#ifdef _WIN32
+        closesocket(cand);
+#else
+        ::close(cand);
+#endif
+    }
+    freeaddrinfo(found);
+    if (s == DJAVI_INVALID_SOCKET)
+        runtimeError("getJson: nao consegui conectar em '" + host + ":" +
+                     portStr + "'");
+
+    bool ipv6 = host.find(':') != std::string::npos;
+    std::string request = "GET " + path + " HTTP/1.1\r\nHost: ";
+    request += ipv6 ? "[" + host + "]" : host;
+    if ((port != 80 && port != 443) || ipv6)
+        request += ":" + portStr;
+    request += "\r\nUser-Agent: Djavi\r\nAccept: application/json\r\n"
+               "Connection: close\r\n\r\n";
+
+    const char* p = request.data();
+    std::size_t left = request.size();
+    while (left > 0) {
+        int chunk = static_cast<int>(std::min<std::size_t>(left, 1 << 20));
+        int n = static_cast<int>(::send(s, p, chunk, 0));
+        if (n <= 0) {
+            if (n < 0 && socketInterrupted()) continue;
+#ifdef _WIN32
+            closesocket(s);
+#else
+            ::close(s);
+#endif
+            runtimeError("getJson: falha ao enviar a requisicao: " +
+                         socketErrorText());
+        }
+        p += n;
+        left -= static_cast<std::size_t>(n);
+    }
+#ifdef _WIN32
+    shutdown(s, SD_SEND);
+#else
+    shutdown(s, SHUT_WR);
+#endif
+
+    std::string raw;
+    char buf[4096];
+    for (;;) {
+        int n = static_cast<int>(::recv(s, buf, sizeof(buf), 0));
+        if (n > 0) {
+            raw.append(buf, static_cast<std::size_t>(n));
+        } else if (n == 0) {
+            break;
+        } else if (socketInterrupted()) {
+            continue;
+        } else {
+#ifdef _WIN32
+            closesocket(s);
+#else
+            ::close(s);
+#endif
+            runtimeError("getJson: falha ao receber a resposta: " +
+                         socketErrorText());
+        }
+    }
+#ifdef _WIN32
+    closesocket(s);
+#else
+    ::close(s);
+#endif
+
+    HttpResponse resp;
+    std::size_t headerEnd = raw.find("\r\n\r\n");
+    std::string head =
+        headerEnd == std::string::npos ? raw : raw.substr(0, headerEnd);
+    std::string body =
+        headerEnd == std::string::npos ? std::string() : raw.substr(headerEnd + 4);
+
+    std::size_t sp = head.find(' ');
+    if (sp != std::string::npos) resp.status = std::atoi(head.c_str() + sp + 1);
+    if (lowerCopy(head).find("transfer-encoding: chunked") != std::string::npos)
+        body = decodeChunked(body);
+    resp.body = std::move(body);
+    return resp;
+}
+
+HttpResponse httpsGetCurl(const std::string& url) {
+    HttpResponse resp;
+    const std::string marker = "__DJAVI_STATUS_MARKER__";
+#ifdef _WIN32
+    std::string cmd = "curl -sS -L --max-time 60 -w \"" + marker +
+                      "%{http_code}\" " + shellQuoteArg(url) + " 2>NUL";
+#else
+    std::string cmd = "curl -sS -L --max-time 60 -w '" + marker +
+                      "%{http_code}' " + shellQuoteArg(url) + " 2>/dev/null";
+#endif
+    FILE* pipe = DJAVI_POPEN(cmd.c_str(), "r");
+    if (!pipe) return resp;
+
+    std::string out;
+    char buf[4096];
+    while (std::fgets(buf, sizeof(buf), pipe)) out += buf;
+    DJAVI_PCLOSE(pipe);
+
+    std::size_t p = out.rfind(marker);
+    if (p == std::string::npos) return resp;
+    resp.status = std::atoi(out.c_str() + p + marker.size());
+    resp.body = out.substr(0, p);
+    return resp;
+}
+
+struct JVal {
+    enum class T { Null, Bool, Num, Str, Arr, Obj } t = T::Null;
+    bool b = false;
+    std::string text;
+    std::vector<JVal> arr;
+    std::vector<std::pair<std::string, JVal>> obj;
+};
+
+void appendUtf8(std::string& out, unsigned cp) {
+    if (cp <= 0x7F) {
+        out += static_cast<char>(cp);
+    } else if (cp <= 0x7FF) {
+        out += static_cast<char>(0xC0 | (cp >> 6));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    } else if (cp <= 0xFFFF) {
+        out += static_cast<char>(0xE0 | (cp >> 12));
+        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    } else {
+        out += static_cast<char>(0xF0 | (cp >> 18));
+        out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    }
+}
+
+class JsonParser {
+public:
+    explicit JsonParser(const std::string& s) : s_(s) {}
+
+    JVal parse() {
+        skipWs();
+        JVal v = value();
+        skipWs();
+        if (pos_ != s_.size()) fail("sobrou texto depois do valor principal");
+        return v;
+    }
+
+private:
+    const std::string& s_;
+    std::size_t pos_ = 0;
+
+    [[noreturn]] void fail(const std::string& msg) const {
+        runtimeError("JSON invalido: " + msg);
+    }
+
+    char peek() const { return pos_ < s_.size() ? s_[pos_] : '\0'; }
+
+    char get() {
+        if (pos_ >= s_.size()) fail("fim inesperado do texto");
+        return s_[pos_++];
+    }
+
+    void expect(char c) {
+        if (get() != c) fail(std::string("esperava '") + c + "'");
+    }
+
+    void skipWs() {
+        while (pos_ < s_.size() &&
+               std::isspace(static_cast<unsigned char>(s_[pos_])))
+            ++pos_;
+    }
+
+    static int hexDigit(char c) {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    }
+
+    unsigned hex4() {
+        unsigned v = 0;
+        for (int i = 0; i < 4; ++i) {
+            int d = hexDigit(get());
+            if (d < 0) fail("escape \\u invalido");
+            v = v * 16 + static_cast<unsigned>(d);
+        }
+        return v;
+    }
+
+    std::string stringValue() {
+        expect('"');
+        std::string out;
+        for (;;) {
+            if (pos_ >= s_.size()) fail("texto sem aspas de fechamento");
+            char c = get();
+            if (c == '"') break;
+            if (c != '\\') {
+                out += c;
+                continue;
+            }
+            char e = get();
+            switch (e) {
+            case '"': out += '"'; break;
+            case '\\': out += '\\'; break;
+            case '/': out += '/'; break;
+            case 'b': out += '\b'; break;
+            case 'f': out += '\f'; break;
+            case 'n': out += '\n'; break;
+            case 'r': out += '\r'; break;
+            case 't': out += '\t'; break;
+            case 'u': {
+                unsigned cp = hex4();
+                if (cp >= 0xD800 && cp <= 0xDBFF && pos_ + 1 < s_.size() &&
+                    s_[pos_] == '\\' && s_[pos_ + 1] == 'u') {
+                    pos_ += 2;
+                    unsigned lo = hex4();
+                    if (lo >= 0xDC00 && lo <= 0xDFFF)
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                    else
+                        cp = 0xFFFD;
+                }
+                appendUtf8(out, cp);
+                break;
+            }
+            default: fail("escape invalido no texto");
+            }
+        }
+        return out;
+    }
+
+    JVal value() {
+        skipWs();
+        char c = peek();
+        if (c == '{') return object();
+        if (c == '[') return array();
+        if (c == '"') {
+            JVal v;
+            v.t = JVal::T::Str;
+            v.text = stringValue();
+            return v;
+        }
+        if (c == 't' || c == 'f' || c == 'n') return literal();
+        JVal v;
+        v.t = JVal::T::Num;
+        v.text = number();
+        return v;
+    }
+
+    JVal literal() {
+        JVal v;
+        if (s_.compare(pos_, 4, "true") == 0) {
+            pos_ += 4;
+            v.t = JVal::T::Bool;
+            v.b = true;
+            return v;
+        }
+        if (s_.compare(pos_, 5, "false") == 0) {
+            pos_ += 5;
+            v.t = JVal::T::Bool;
+            v.b = false;
+            return v;
+        }
+        if (s_.compare(pos_, 4, "null") == 0) {
+            pos_ += 4;
+            v.t = JVal::T::Null;
+            return v;
+        }
+        fail("valor desconhecido");
+    }
+
+    std::string number() {
+        std::size_t start = pos_;
+        bool hasDigit = false;
+        if (peek() == '-') ++pos_;
+        while (pos_ < s_.size() &&
+               std::isdigit(static_cast<unsigned char>(s_[pos_]))) {
+            ++pos_;
+            hasDigit = true;
+        }
+        if (peek() == '.') {
+            ++pos_;
+            while (pos_ < s_.size() &&
+                   std::isdigit(static_cast<unsigned char>(s_[pos_]))) {
+                ++pos_;
+                hasDigit = true;
+            }
+        }
+        if (peek() == 'e' || peek() == 'E') {
+            ++pos_;
+            if (peek() == '+' || peek() == '-') ++pos_;
+            bool expDigit = false;
+            while (pos_ < s_.size() &&
+                   std::isdigit(static_cast<unsigned char>(s_[pos_]))) {
+                ++pos_;
+                expDigit = true;
+            }
+            if (!expDigit) fail("expoente incompleto no numero");
+        }
+        if (!hasDigit) fail("numero invalido");
+        return s_.substr(start, pos_ - start);
+    }
+
+    JVal object() {
+        JVal v;
+        v.t = JVal::T::Obj;
+        expect('{');
+        skipWs();
+        if (peek() == '}') {
+            get();
+            return v;
+        }
+        for (;;) {
+            skipWs();
+            if (peek() != '"') fail("esperava nome de campo entre aspas");
+            std::string key = stringValue();
+            skipWs();
+            expect(':');
+            JVal item = value();
+            v.obj.emplace_back(std::move(key), std::move(item));
+            skipWs();
+            char c = get();
+            if (c == '}') break;
+            if (c != ',') fail("esperava ',' ou '}' no objeto");
+        }
+        return v;
+    }
+
+    JVal array() {
+        JVal v;
+        v.t = JVal::T::Arr;
+        expect('[');
+        skipWs();
+        if (peek() == ']') {
+            get();
+            return v;
+        }
+        for (;;) {
+            v.arr.push_back(value());
+            skipWs();
+            char c = get();
+            if (c == ']') break;
+            if (c != ',') fail("esperava ',' ou ']' no vetor");
+        }
+        return v;
+    }
+};
+
+std::string jsonEscape(const std::string& s) {
+    std::string out = "\"";
+    for (unsigned char c : s) {
+        switch (c) {
+        case '"': out += "\\\""; break;
+        case '\\': out += "\\\\"; break;
+        case '\b': out += "\\b"; break;
+        case '\f': out += "\\f"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        default:
+            if (c < 0x20) {
+                char buf[8];
+                std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                out += buf;
+            } else {
+                out += static_cast<char>(c);
+            }
+        }
+    }
+    out += '"';
+    return out;
+}
+
+std::string jsonFormat(const JVal& v) {
+    switch (v.t) {
+    case JVal::T::Null: return "null";
+    case JVal::T::Bool: return v.b ? "true" : "false";
+    case JVal::T::Num: return v.text;
+    case JVal::T::Str: return jsonEscape(v.text);
+    case JVal::T::Arr: {
+        std::string out = "[";
+        for (std::size_t i = 0; i < v.arr.size(); ++i) {
+            if (i) out += ",";
+            out += jsonFormat(v.arr[i]);
+        }
+        out += "]";
+        return out;
+    }
+    case JVal::T::Obj: {
+        std::string out = "{";
+        for (std::size_t i = 0; i < v.obj.size(); ++i) {
+            if (i) out += ",";
+            out += jsonEscape(v.obj[i].first);
+            out += ":";
+            out += jsonFormat(v.obj[i].second);
+        }
+        out += "}";
+        return out;
+    }
+    }
+    return "null";
+}
+
+std::string jsonScalarText(const JVal& v) {
+    switch (v.t) {
+    case JVal::T::Str:
+    case JVal::T::Num: return v.text;
+    case JVal::T::Bool: return v.b ? "true" : "false";
+    case JVal::T::Null: return "null";
+    default: return jsonFormat(v);
+    }
+}
+
+const JVal* jsonChild(const JVal& v, const std::string& key) {
+    if (v.t != JVal::T::Obj) return nullptr;
+    for (const auto& kv : v.obj)
+        if (kv.first == key) return &kv.second;
+    return nullptr;
+}
+
+std::string jsonNavigate(const JVal& root, const std::string& path) {
+    std::string p = stripCopy(path);
+    if (p.empty()) return jsonScalarText(root);
+    const JVal* cur = &root;
+    bool first = true;
+    std::size_t i = 0;
+    while (i < p.size()) {
+        if (p[i] == '.') {
+            ++i;
+            continue;
+        }
+        std::size_t start = i;
+        while (i < p.size() && p[i] != '.' && p[i] != '[') ++i;
+        std::string key = p.substr(start, i - start);
+        bool isRoot = first && key == "root";
+        first = false;
+        if (!isRoot && !key.empty()) {
+            const JVal* next = jsonChild(*cur, key);
+            if (!next) return "";
+            cur = next;
+        }
+        while (i < p.size() && p[i] == '[') {
+            std::size_t close = p.find(']', i + 1);
+            if (close == std::string::npos) return "";
+            std::string idxText = stripCopy(p.substr(i + 1, close - i - 1));
+            if (idxText.empty()) return "";
+            char* end = nullptr;
+            long n = std::strtol(idxText.c_str(), &end, 10);
+            if (*end != '\0' || n < 0) return "";
+            if (cur->t != JVal::T::Arr ||
+                static_cast<std::size_t>(n) >= cur->arr.size())
+                return "";
+            cur = &cur->arr[static_cast<std::size_t>(n)];
+            i = close + 1;
+        }
+        if (i < p.size() && p[i] == '.') ++i;
+    }
+    return jsonScalarText(*cur);
+}
+
+Value getJsonValue(const std::string& url, const std::string& path) {
+    std::string scheme, host, reqPath;
+    int port = 0;
+    if (!parseUrl(url, scheme, host, port, reqPath))
+        runtimeError("getJson: URL invalida '" + url + "'");
+
+    HttpResponse resp = (scheme == "https") ? httpsGetCurl(url)
+                                             : httpGetPlain(host, port, reqPath);
+    Value out = Value::string("");
+    out.status = resp.status;
+    if (resp.body.empty()) return out;
+
+    try {
+        JsonParser parser(resp.body);
+        JVal root = parser.parse();
+        out.s = jsonNavigate(root, path);
+    } catch (const VmException&) {
+        out.s = "";
+    }
+    return out;
 }
 
 void setupListener(Object& obj) {
@@ -1781,6 +2387,18 @@ private:
         case Op::BuiltinTime: push(Value::string(nowString())); break;
         case Op::BuiltinOs: push(Value::string(osName())); break;
         case Op::BuiltinCpu: push(Value::string(cpuName())); break;
+        case Op::BuiltinMe: push(Value::string(g_selfPath)); break;
+        case Op::JsonGet: {
+            Value path = pop();
+            Value url = pop();
+            push(getJsonValue(toString(url), toString(path)));
+            break;
+        }
+        case Op::JsonStatus: {
+            Value v = pop();
+            push(Value::integer(deref(v).status));
+            break;
+        }
         case Op::System: {
             Value command = pop();
             push(Value::string(runCommand(toString(command))));
@@ -2080,6 +2698,7 @@ void printVmHelp() {
 
 int main(int argc, char** argv) {
     std::string self = selfPath(argc > 0 ? argv[0] : nullptr);
+    g_selfPath = self;
     std::vector<std::uint8_t> data = readFileBytes(self);
     if (data.size() < djavi::bc::FOOTER_SIZE) {
         printVmHelp();

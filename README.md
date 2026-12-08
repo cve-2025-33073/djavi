@@ -235,10 +235,19 @@ if (tudoCerto) {
 ### Tipos
 
 `void`, `bool`, `char`, `byte`, `ubyte`, `short`, `ushort`, `int`, `uint`,
-`long`, `ulong`, `float`, `double`, `real`, `string`, `size_t`, `auto`.
+`long`, `ulong`, `float`, `double`, `real`, `string`, `json`, `size_t`,
+`auto`.
 
 Também existem os apelidos `int8/16/32/64`, `uint8/16/32/64`,
 `float32/float64`.
+
+`json` é um tipo textual para guardar documentos JSON. Ele aceita os mesmos
+operadores e funções de `string` e costuma ser usado com `getJson`:
+
+```d
+json dados = "{\"nome\": \"Ana\"}";
+writeln(dados); // {"nome": "Ana"}
+```
 
 Vetores usam `tipo[]`:
 
@@ -369,11 +378,13 @@ string s = "Ola, " ~ nome ~ "!";
 | `__cpu__` | Nome do processador hospedeiro. |
 | `__file__` | Nome do arquivo `.dj` (bônus). |
 | `__line__` | Linha atual no `.dj` (bônus). |
+| `__me__` | Caminho absoluto do executável em execução. |
 
 ```d
 writeln("Agora: ", __time__);
 writeln("Sistema: ", __os__);
 writeln("CPU: ", __cpu__);
+writeln("Executável: ", __me__);
 ```
 
 ### Saída de dados
@@ -431,12 +442,39 @@ código. Imports sem arquivo local correspondente continuam aceitos como
 módulos embutidos/opcionais.
 
 `system` executa um comando no sistema operacional e devolve a saída padrão
-como texto:
+como texto. Se o comando não existir, devolve `""` sem imprimir mensagens de
+erro:
 
 ```d
 string saida = system("ls -la");
 writeln(saida);
+
+string vazio = system("comando_que_nao_existe");
+writeln("[", vazio, "]"); // []
 ```
+
+### JSON remoto: `getJson`
+
+`getJson(url, caminho)` busca um documento JSON via HTTP/HTTPS e devolve o
+valor indicado pelo caminho. O caminho usa pontos para campos e `[n]` para
+índices de vetores (começando em `0`). A palavra `root` representa o
+documento inteiro. Escalares são devolvidos como texto puro; objetos e vetores
+são devolvidos como JSON compacto.
+
+```d
+string nome = getJson("http://servidor/json", "root.nome");
+string item = getJson("http://servidor/json",
+                      "root.casadocom.bolsas[1].nome");
+
+auto resposta = getJson("http://servidor/json", "root.casadocom.idade");
+writeln(resposta);         // 25
+writeln(resposta.status()); // 200
+```
+
+`resposta.status()` devolve o código HTTP da resposta (`200`, `404`, ...).
+O status fica guardado no valor, então continua disponível depois de atribuir
+o resultado a uma variável. Em `https://`, o Djavi usa o programa `curl` do
+sistema para fazer a requisição.
 
 ### Arquivos: `File` e `std.file`
 
@@ -630,7 +668,7 @@ tests/            casos de teste e script de testes
 docs/             documentação da linguagem
 ```
 
-## Limitações desta versão (0.6.0)
+## Limitações desta versão (0.7.0)
 
 O Djavi já é útil e gera programas reais, mas ainda é um subconjunto. Ainda
 não existem, por exemplo:

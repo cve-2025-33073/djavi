@@ -1,0 +1,32 @@
+string corpo = "{\"nome\":\"Aroldo\",\"idade\":26,\"sapato\":42,\"cor\":\"moreno\",\"casadocom\":{\"nome\":\"Maria Vanessa\",\"idade\":25,\"bolsas\":[{\"nome\":\"luidiviton\"},{\"nome\":\"gucci\"},{\"nome\":\"prada\"}]}}";
+
+void servidor(int porta) {
+    auto s = new TcpSocket("", porta);
+    string pedido = s.receive();
+    s.send("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" ~ corpo);
+    s.close();
+}
+
+int main() {
+    int h1 = Thread.start(servidor(39817));
+    int h2 = Thread.start(servidor(39818));
+    int h3 = Thread.start(servidor(39819));
+    int h4 = Thread.start(servidor(39820));
+    int h5 = Thread.start(servidor(39821));
+    Thread.sleep(600);
+
+    writeln(getJson("http://127.0.0.1:39817/", "root.nome"));
+    writeln(getJson("http://127.0.0.1:39818/", "root.casadocom.bolsas[1].nome"));
+    writeln(getJson("http://127.0.0.1:39819/", "root.casadocom.idade"));
+    writeln(getJson("http://127.0.0.1:39820/", "root.casadocom.nome"));
+    auto valor = getJson("http://127.0.0.1:39821/", "root.casadocom.bolsas[2].nome");
+    writeln(valor);
+    writeln(valor.status());
+
+    Thread.stop(h1);
+    Thread.stop(h2);
+    Thread.stop(h3);
+    Thread.stop(h4);
+    Thread.stop(h5);
+    return 0;
+}

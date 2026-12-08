@@ -81,9 +81,9 @@ struct Ident : Expr {
 };
 
 // Comandos internos que viram valores: __time__, __os__, __cpu__, __file__,
-// __line__.
+// __line__, __me__.
 struct Builtin : Expr {
-    enum Kind { Time, Os, Cpu, File, Line };
+    enum Kind { Time, Os, Cpu, File, Line, Me };
     Kind kind;
     explicit Builtin(Kind k) : kind(k) {}
 };

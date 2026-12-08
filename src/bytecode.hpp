@@ -118,6 +118,9 @@ enum class Op : std::uint8_t {
     DeleteRef,
     LoadLibrary,
     ForeignCall,
+    BuiltinMe,
+    JsonGet,
+    JsonStatus,
 };
 
 struct FunctionInfo {

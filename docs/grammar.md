@@ -1,6 +1,6 @@
 # Djavi — Gramática resumida
 
-Notação EBNF simplificada da versão 0.6.0.
+Notação EBNF simplificada da versão 0.7.0.
 
 ```ebnf
 Program     = { ImportDecl | GroupFile | TopDecl } EOF ;
@@ -19,7 +19,7 @@ Param       = [ "global" ] Type Ident [ "=" Expr ] ;
 Type        = TypeName { "[" "]" } ;
 TypeName    = "void" | "bool" | "char" | "byte" | "ubyte" | "short"
             | "ushort" | "int" | "uint" | "long" | "ulong" | "float"
-            | "double" | "real" | "string" | "size_t" | "auto"
+            | "double" | "real" | "string" | "json" | "size_t" | "auto"
             | "int8" | "int16" | "int32" | "int64"
             | "uint8" | "uint16" | "uint32" | "uint64"
             | "float32" | "float64"
@@ -78,6 +78,7 @@ Primary     = IntLit | FloatLit | StringLit | CharLit
             | "new" Ident { "." Ident } "(" [ Args ] ")"
             | Ident
             | "__time__" | "__os__" | "__cpu__" | "__file__" | "__line__"
+            | "__me__"
             | "(" Expr ")"
             | "[" [ Expr { "," Expr } ] "]" ;   (* literal de vetor *)
 

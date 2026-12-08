@@ -1,8 +1,8 @@
 # Djavi — Biblioteca embutida e imports por pasta
 
-Este guia cobre os recursos prontos do Djavi que não exigem bibliotecas
-externas: importação de arquivos/pastas, arquivos, sockets TCP, exceções,
-threads e variáveis de ambiente.
+Este guia cobre os recursos prontos do Djavi: importação de arquivos/pastas,
+arquivos, sockets TCP, exceções, threads, variáveis de ambiente, JSON remoto
+e comandos do sistema.
 
 > Autor: JavaNunes Rosenberg `<javanunes@gmail.com>` — 05/12/2026 — GPLv2
 
@@ -294,7 +294,38 @@ writeln(environment.get("DJAVI_DEBUG"));
 environment.remove("DJAVI_DEBUG");
 ```
 
-## 7. Baixo nível (subconjunto seguro)
+## 7. JSON remoto e comandos do sistema
+
+O tipo `json` guarda documentos JSON como texto e aceita as mesmas operações
+de `string`. Para buscar JSON em um servidor, use `getJson(url, caminho)`:
+
+```d
+string nome = getJson("http://servidor/json", "root.nome");
+string item = getJson("http://servidor/json",
+                      "root.casadocom.bolsas[1].nome");
+
+auto idade = getJson("http://servidor/json", "root.casadocom.idade");
+writeln(idade);          // 25
+writeln(idade.status()); // 200
+```
+
+- O caminho usa `.` para campos e `[n]` para índices de vetor (a partir de
+  `0`). `root` representa o documento inteiro.
+- Escalares viram texto puro; objetos e vetores viram JSON compacto.
+- O código HTTP fica guardado no valor; `.status()` o devolve mesmo depois de
+  atribuir o resultado a uma variável.
+- `http://` é atendido por um cliente HTTP embutido. `https://` usa o `curl`
+  do sistema (`curl -sS -L`).
+- JSON inválido ou caminho inexistente devolve `""`, preservando o status.
+
+`system(comando)` executa um comando e devolve apenas a saída padrão. Se o
+comando não existir, devolve `""` sem imprimir mensagens de erro:
+
+```d
+writeln("[", system("comando_inexistente"), "]"); // []
+```
+
+## 8. Baixo nível (subconjunto seguro)
 
 ```d
 int foo = 51;
@@ -314,7 +345,7 @@ delete pt;           // invalida o alvo
   `lib:::simbolo(args...)` (convenção C simples, até 4 args inteiros/ponteiro,
   retorno inteiro). `delete lib;` libera o handle.
 
-## 8. Limitações atuais
+## 9. Limitações atuais
 
 - `File`, `TcpSocket` e `Exception` são objetos nativos embutidos, não
   classes definidas pelo usuário.

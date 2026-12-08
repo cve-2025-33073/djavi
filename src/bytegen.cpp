@@ -428,7 +428,7 @@ void FnCompiler::pushDefault(const Type& t) {
                t.base == "float32" || t.base == "float64") {
         emit(bc::Op::PushFloat);
         emitF64(0.0);
-    } else if (t.base == "string") {
+    } else if (t.base == "string" || t.base == "json") {
         pushStringConst("");
     } else {
         emit(bc::Op::PushInt);
@@ -613,6 +613,18 @@ void FnCompiler::compileCall(const Call& c) {
             emit(bc::Op::System);
             return;
         }
+        if (name == "getJson") {
+            if (c.args.size() != 2)
+                error("getJson espera exatamente 2 argumentos (host/URL e "
+                      "caminho)",
+                      c.line, c.col,
+                      "Exemplo: string v = getJson(\"https://servidor/json\", "
+                      "\"root.nome\");");
+            compileExpr(*c.args[0]);
+            compileExpr(*c.args[1]);
+            emit(bc::Op::JsonGet);
+            return;
+        }
         if (name == "readln") {
             if (!c.args.empty())
                 error("readln nao espera argumentos", c.line, c.col);
@@ -689,6 +701,15 @@ void FnCompiler::compileCall(const Call& c) {
     }
 
     if (auto* m = dynamic_cast<const Member*>(c.callee.get())) {
+        if (m->name == "status") {
+            if (!c.args.empty())
+                error("o metodo '.status()' nao espera argumentos", c.line,
+                      c.col,
+                      "Use: int codigo = getJson(url, caminho).status();");
+            compileExpr(*m->base);
+            emit(bc::Op::JsonStatus);
+            return;
+        }
         std::string fullName;
         if (flattenCalleeName(c.callee.get(), fullName)) {
             if (fullName == "Thread.sleep" || fullName == "std.concurrency.Thread.sleep") {
@@ -911,6 +932,7 @@ void FnCompiler::compileExpr(const Expr& e) {
             emit(bc::Op::PushInt);
             emitI64(x->line);
             break;
+        case Builtin::Me: emit(bc::Op::BuiltinMe); break;
         }
         return;
     }

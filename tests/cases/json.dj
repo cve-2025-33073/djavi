@@ -1,0 +1,9 @@
+int main() {
+    json dados = "{\"Nome\": \"JavaNunes\"}";
+    writeln(dados);
+    writeln(dados.length);
+
+    json vazio;
+    writeln("[", vazio, "]");
+    return 0;
+}

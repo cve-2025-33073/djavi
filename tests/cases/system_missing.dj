@@ -1,0 +1,5 @@
+int main() {
+    string resultado = system("comando_que_nao_existe_djavi_xyz");
+    writeln("[", resultado, "]");
+    return 0;
+}

@@ -74,7 +74,7 @@ bool Parser::isTypeKeyword(const std::string& s) {
         "int", "uint", "long", "ulong", "cent", "ucent",
         "float", "double", "real", "ifloat", "idouble", "ireal",
         "cfloat", "cdouble", "creal", "char", "wchar", "dchar",
-        "string", "size_t", "auto",
+        "string", "json", "size_t", "auto",
         "int8", "int16", "int32", "int64",
         "uint8", "uint16", "uint32", "uint64",
         "float32", "float64", nullptr};
@@ -782,12 +782,13 @@ ExprPtr Parser::parsePrimary() {
             return e;
         }
         if (s == "__time__" || s == "__os__" || s == "__cpu__" ||
-            s == "__file__" || s == "__line__") {
+            s == "__file__" || s == "__line__" || s == "__me__") {
             Builtin::Kind k = Builtin::Time;
             if (s == "__os__") k = Builtin::Os;
             else if (s == "__cpu__") k = Builtin::Cpu;
             else if (s == "__file__") k = Builtin::File;
             else if (s == "__line__") k = Builtin::Line;
+            else if (s == "__me__") k = Builtin::Me;
             auto e = std::make_unique<Builtin>(k);
             e->line = t.line;
             e->col = t.col;

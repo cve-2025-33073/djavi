@@ -38,7 +38,7 @@ extern const unsigned char _binary_djavi_vm_static_end[];
 
 namespace {
 
-const char* DJAVI_VERSION = "0.6.0";
+const char* DJAVI_VERSION = "0.7.0";
 
 void printUsage() {
     std::cout <<

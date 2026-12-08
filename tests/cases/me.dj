@@ -1,0 +1,6 @@
+int main() {
+    writeln(isAbsolute(__me__));
+    writeln(exists(__me__));
+    writeln(baseName(__me__));
+    return 0;
+}
