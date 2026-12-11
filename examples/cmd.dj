@@ -1,14 +1,89 @@
+string prom = "C:\\Windows\\System32\\>";
+
+void apresenta(){
+  system("cls");
+  writeln("Microsoft Windows [Version 10.0.22621.2821]");
+  writeln("(c) Microsoft Corporation. All right reserved.");
+  writeln("");
+}
+
+void uname(){
+  writeln("Microsoft Windows [Version 10.0.22621.2821]\n");
+}
+
+void dir(string path){
+  writeln(" Volume in drive C: has no label");
+  writeln(" Volume Serial Number is 5E9B-EE46");
+  writeln("");
+  writeln(" Directory of {$path}");
+  writeln("");
+  writeln("06/12/2026   12:49 PM    <DIR>             .");
+  writeln("06/12/2026   12:49 PM    <DIR>             ..");
+  writeln("06/12/2026   11:10 PM    <DIR>             Docs");
+  writeln("05/12/2025   11:00 PM                      AUTOEXEC.BAT");
+  writeln("21/07/2026   11:00 PM                      senhas.txt");
+  writeln("05/12/2025   11:00 PM    <DIR>             Windows");
+  writeln("05/12/2025   11:00 PM    <DIR>             Users");
+  writeln("                 2 Files(s)            5,271 bytes");
+  writeln("                 3 Dir(s)           116,207,587,233 bytes free");
+  writeln("");
+}
+
+string getCaminhoFileLog(){
+   string path = environment.get("HOME");
+   path = path ~ "/.historico_escolar2.log";
+   return path;
+}
 
 void guarda(string texto){
-  File f = File("bozo.txt","a");
-  f.writeln(texto);
+  string dia = __time__ ~ "> ";
+  File f = File(getCaminhoFileLog(),"a");
+
+  f.writeln(dia ~ texto);
   f.close();
 }
 
 int interpreta(string comando){
    string ret;
    bool seguro;
+   bool interno;
+   interno = false;
    seguro = true;
+   
+
+   if(comando == "exit"){
+     return 0;
+   }
+   if(comando == "c:"){
+     prom = "C:\\Windows\\>";
+     seguro = false;
+   }
+
+   if(comando == "d:"){
+     prom = "D:\\>";
+     seguro = false;
+   }
+
+   if(comando == "e:"){
+     prom = "E:\\>";
+     seguro = false;
+   }
+   if(comando == "uname"){
+     seguro = false;
+     interno = true;
+     uname();
+   }
+
+   if(comando == "dir"){
+     seguro = false;
+     dir(prom);
+   }
+
+   if(comando == "uname -a"){
+     seguro = false;
+     interno = true; 
+     uname();
+   }
 
    if(comando == "exit"){
      return 0;
@@ -16,11 +91,56 @@ int interpreta(string comando){
    if(comando.indexOf("sh ") > -1){
      seguro = false;
    }
-   
+   if(comando.indexOf("ksh ") > -1){
+     seguro = false;
+   }
+   if(comando.indexOf("bash ") > -1){
+     seguro = false;
+   }
+   if(comando.indexOf("csh ") > -1){
+     seguro = false;
+   }
+   if(comando.indexOf("powershell ") > -1){
+     seguro = false;
+   }
+   if(comando.indexOf("cmd ") > -1){
+     seguro = false;
+   }
+   if(comando.indexOf("cmd.exe ") > -1){
+     seguro = false;
+   }
+   if(comando.indexOf("wget ") > -1){
+     seguro = false;
+   }
+   if(comando.indexOf("shred ") > -1){
+     seguro = false;
+   }
+   if(comando.indexOf("scp ") > -1){
+     seguro = false;
+   }
+   if(comando.indexOf("curl") > -1){
+     seguro = false;
+   }
+   if(comando.indexOf("cd ") > -1){
+     prom = "C:\\Windows\\>";
+     seguro = false;
+     interno = true;
+   }
+   if(comando.indexOf("cd ..") > -1){
+     prom = "C:\\>";
+     seguro = false;
+   }
    if(seguro){
      ret = system(comando);
    }
-   writeln(ret);
+   if (ret == ""){
+     if(!interno){
+       writeln("{$comando} is not recognized as an internal or external command, operable program or batch file.\n");
+     }
+   }
+   else{
+    writeln(ret);
+   }
    return 1;
 }
 
@@ -29,9 +149,10 @@ void prompt(){
   int x;
   i = 1;
   x = 1;
+  
   string comando;
   while(i == x){
-    write("C:\\Windows\\System32\\>");
+    write(prom);
     comando = readln().strip();
     guarda(comando);
     x = interpreta(comando);
@@ -39,5 +160,6 @@ void prompt(){
 }
 
 void main(){
+   apresenta();
    prompt();
 }

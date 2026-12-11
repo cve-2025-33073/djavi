@@ -55,6 +55,28 @@ Imports que não encontram arquivo local continuam sendo aceitos como módulos
 embutidos/opcionais. Isso mantém compatibilidade com `import std.stdio;`
 mesmo quando a pasta `std/stdio` não existe.
 
+## 2. Strings e utilitários
+
+```d
+string nome = "Vladimir Putin";
+writeln(nome.substring(9, 13)); // Putin
+writeln(nome.substring(0, 7));  // Vladimir
+writeln(count("banana banana", "na")); // 4
+
+int numero = 90;
+writeln(numero.to!string); // "90"
+writeln(nome.toUpper);     // VLADIMIR PUTIN
+writeln(nome.toLower);     // vladimir putin
+
+exit(0); // encerra o programa
+```
+
+- `substring(inicio, fim)`: intervalo inclusivo; índices inválidos geram erro em tempo de execução.
+- `count(texto, busca)`: conta ocorrências de `busca` em `texto`.
+- `.to!string`: converte valor numérico para string (erro se não for numérico).
+- `.toUpper` / `.toLower`: retornam a string em maiúsculas/minúsculas.
+- `exit(codigo)`: termina o processo imediatamente com o código informado.
+
 ## 2. Arquivos
 
 `File` é um objeto embutido. Nenhum `import` é necessário.

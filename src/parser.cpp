@@ -709,6 +709,12 @@ ExprPtr Parser::parsePostfix() {
             m->col = e->col;
             m->base = std::move(e);
             m->name = expectIdent("esperava o nome do membro depois do '.'");
+            if (m->name == "to" && check("!") && peekAt(1).kind == TokKind::Identifier &&
+                peekAt(1).text == "string") {
+                advance(); // !
+                advance(); // string
+                m->name = "to!string";
+            }
             e = std::move(m);
         } else if (check("++") || check("--")) {
             auto u = std::make_unique<Unary>();

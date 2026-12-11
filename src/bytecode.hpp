@@ -121,6 +121,10 @@ enum class Op : std::uint8_t {
     BuiltinMe,
     JsonGet,
     JsonStatus,
+    StringSubstring,
+    StringCount,
+    Exit,
+    ToStringNum,
 };
 
 struct FunctionInfo {

@@ -1,0 +1,19 @@
+int main() {
+    string nome = "Vladimir Putin";
+    writeln(nome.substring(9, 13));
+    writeln(nome.substring(0, 7));
+
+    string t = "banana banana";
+    writeln(count(t, "na"));
+    writeln(count(t, "banana"));
+    writeln(count(t, "x"));
+
+    int numero = 90;
+    writeln(numero.to!string);
+    double d = 3.5;
+    writeln(d.to!string);
+
+    writeln("AbC".toUpper);
+    writeln("AbC".toLower);
+    return 0;
+}

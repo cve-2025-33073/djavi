@@ -683,6 +683,23 @@ void FnCompiler::compileCall(const Call& c) {
             emit(bc::Op::StringReplace);
             return;
         }
+        if (name == "count") {
+            if (c.args.size() != 2)
+                error("a funcao 'count' espera exatamente 2 argumentos (texto e busca)",
+                      c.line, c.col);
+            compileExpr(*c.args[0]);
+            compileExpr(*c.args[1]);
+            emit(bc::Op::StringCount);
+            return;
+        }
+        if (name == "exit") {
+            if (c.args.size() != 1)
+                error("exit espera exatamente 1 argumento (codigo de saida)", c.line, c.col);
+            compileExpr(*c.args[0]);
+            emit(bc::Op::Exit);
+            emit(bc::Op::PushNull);
+            return;
+        }
         if (isBuiltinObjectName(name)) {
             for (const auto& a : c.args) compileExpr(*a);
             emit(bc::Op::NewObject);
@@ -808,6 +825,23 @@ void FnCompiler::compileCall(const Call& c) {
             compileExpr(*c.args[0]);
             compileExpr(*c.args[1]);
             emit(bc::Op::StringReplace);
+            return;
+        }
+        if (m->name == "substring") {
+            if (c.args.size() != 2)
+                error("o metodo '.substring()' espera exatamente 2 argumentos (inicio, fim)",
+                      c.line, c.col);
+            compileExpr(*m->base);
+            compileExpr(*c.args[0]);
+            compileExpr(*c.args[1]);
+            emit(bc::Op::StringSubstring);
+            return;
+        }
+        if (m->name == "to!string") {
+            if (!c.args.empty())
+                error("o sufixo '.to!string' nao espera argumentos", c.line, c.col);
+            compileExpr(*m->base);
+            emit(bc::Op::ToStringNum);
             return;
         }
     }
@@ -975,6 +1009,21 @@ void FnCompiler::compileExpr(const Expr& e) {
         if (x->name == "dup") {
             compileExpr(*x->base);
             emit(bc::Op::Copy);
+            return;
+        }
+        if (x->name == "toUpper") {
+            compileExpr(*x->base);
+            emit(bc::Op::StringToUpper);
+            return;
+        }
+        if (x->name == "toLower") {
+            compileExpr(*x->base);
+            emit(bc::Op::StringToLower);
+            return;
+        }
+        if (x->name == "to!string") {
+            compileExpr(*x->base);
+            emit(bc::Op::ToStringNum);
             return;
         }
         if (isObjectFieldName(x->name)) {

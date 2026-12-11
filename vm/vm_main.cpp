@@ -303,6 +303,49 @@ std::string toString(const Value& v) {
     return "";
 }
 
+bool isNumericValue(const Value& v) {
+    const Value& r = deref(v);
+    return r.kind == Value::Kind::Int || r.kind == Value::Kind::Float ||
+           r.kind == Value::Kind::Bool || r.kind == Value::Kind::Char;
+}
+
+std::int64_t stringCharCount(const std::string& s) {
+    return static_cast<std::int64_t>(s.size());
+}
+
+void substringBounds(const std::string& s, std::int64_t start, std::int64_t end,
+                     std::size_t& a, std::size_t& b) {
+    std::int64_t len = stringCharCount(s);
+    if (start < 0 || start >= len)
+        runtimeError("Ei cara! Você está tentando começar ler de um lugar que não existe nessa string! Você tá doido? Parece gente doida mexendo com ponteiro de C!");
+    if (end >= len)
+        runtimeError("Ei cara! Você está tentendo ver caracter onde já não existe mais nada! parece programador doido mexendo com ponteiro de C!");
+    if (end < start)
+        runtimeError("Ei cara! Você está tentendo ver caracter onde já não existe mais nada! parece programador doido mexendo com ponteiro de C!");
+    a = static_cast<std::size_t>(start);
+    b = static_cast<std::size_t>(end) + 1; // inclusivo
+}
+
+std::string djSubstring(const std::string& s, std::int64_t start, std::int64_t end) {
+    std::size_t a = 0, b = 0;
+    substringBounds(s, start, end, a, b);
+    return s.substr(a, b - a);
+}
+
+std::int64_t djCount(const std::string& text, const std::string& needle) {
+    if (needle.empty()) return static_cast<std::int64_t>(text.size() + 1);
+    std::int64_t n = 0;
+    std::size_t pos = 0;
+    while (true) {
+        std::size_t found = text.find(needle, pos);
+        if (found == std::string::npos) break;
+        ++n;
+        pos = found + needle.size();
+    }
+    return n;
+}
+
+
 bool isNumeric(const Value& v) {
     const Value& r = deref(v);
     return r.kind == Value::Kind::Bool || r.kind == Value::Kind::Int ||
@@ -575,10 +618,10 @@ std::int64_t argInt(const std::vector<Value>& args, std::size_t i,
     return asInt(args[i]);
 }
 
-Object& requireObject(const Value& v, const std::string& expected) {
+Object& requireObject(const Value& v, const std::string& /*expected*/) {
     const Value& r = deref(v);
     if (r.kind != Value::Kind::Object || !r.obj)
-        runtimeError("'" + expected + "' precisa ser um objeto " + expected);
+        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
     return *r.obj;
 }
 
@@ -1484,7 +1527,7 @@ Value invokeObject(const Value& receiver, const std::string& method,
         }
         if (method == "isOpen" || method == "is_open")
             return Value::boolean(obj.stream->is_open());
-        runtimeError("o metodo '." + method + "()' nao existe em File");
+        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
     }
 
     if (obj.type == "TcpSocket") {
@@ -1510,11 +1553,11 @@ Value invokeObject(const Value& receiver, const std::string& method,
             closeObject(obj);
             return Value::null();
         }
-        runtimeError("o metodo '." + method + "()' nao existe em TcpSocket");
+        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
     }
 
     if (obj.type == "Exception")
-        runtimeError("Exception nao tem o metodo '." + method + "()'");
+        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
     if (obj.type == "Library") {
         if (method == "close") {
             if (obj.nativeHandle) {
@@ -1528,11 +1571,10 @@ Value invokeObject(const Value& receiver, const std::string& method,
             obj.closed = true;
             return Value::null();
         }
-        runtimeError("o metodo '." + method + "()' nao existe em Library");
+        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
     }
 
-    runtimeError("o tipo '" + obj.type + "' nao tem o metodo '." + method +
-                 "()'");
+    runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
 }
 
 Value objectField(const Value& receiver, const std::string& field) {
@@ -2312,6 +2354,13 @@ private:
             push(Value::string(toString(v)));
             break;
         }
+        case Op::ToStringNum: {
+            Value v = pop();
+            if (!isNumericValue(v))
+                runtimeError("o sufixo '.to!string' so pode ser usado em valores numericos");
+            push(Value::string(toString(v)));
+            break;
+        }
         case Op::ToBool: {
             Value v = pop();
             push(Value::boolean(truthy(v)));
@@ -2485,6 +2534,24 @@ private:
                 start = pos + from.size();
             }
             push(Value::string(out));
+            break;
+        }
+        case Op::StringSubstring: {
+            Value endV = pop();
+            Value startV = pop();
+            Value base = pop();
+            push(Value::string(djSubstring(toString(base), asInt(startV), asInt(endV))));
+            break;
+        }
+        case Op::StringCount: {
+            Value needle = pop();
+            Value base = pop();
+            push(Value::integer(djCount(toString(base), toString(needle))));
+            break;
+        }
+        case Op::Exit: {
+            Value codev = pop();
+            std::exit(static_cast<int>(asInt(codev)));
             break;
         }
         case Op::NewObject: {
