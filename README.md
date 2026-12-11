@@ -400,8 +400,10 @@ writeln("x = ", x, " e y = ", y);
 
 `readln()` lê uma linha da entrada padrão. Métodos e funções de texto comuns
 do D estão disponíveis: `strip`, `stripLeft`, `stripRight`, `toLower`,
-`toUpper`, `chomp`, `indexOf`, `canFind` e `replace` (`length` retorna o
-tamanho de strings e vetores).
+`toUpper`, `chomp`, `indexOf`, `canFind`, `replace` e `substring(inicio, fim)`
+(intervalo inclusivo). `toUpper`/`toLower` também podem ser usados como
+propriedade (`nome.toUpper`), `length` retorna o tamanho de strings/vetores e
+`count(texto, busca)` conta ocorrências.
 
 ```d
 string nome = readln().strip();
@@ -411,6 +413,8 @@ string s = "caza";
 s = s.replace("caza", "casa"); // "casa"
 writeln(s.indexOf("ca"));       // 0
 writeln(s.canFind("sa"));       // true
+writeln(s.substring(0, 1));     // "ca"
+writeln(count("banana", "na")); // 2
 writeln(s.length);              // 4
 ```
 
@@ -451,6 +455,16 @@ writeln(saida);
 
 string vazio = system("comando_que_nao_existe");
 writeln("[", vazio, "]"); // []
+```
+
+### Conversão, strings e encerramento
+
+```d
+int numero = 90;
+string s = numero.to!string;    // "90" (apenas valores numéricos)
+writeln("abc".toUpper);         // "ABC"
+writeln(count("banana", "na")); // 2
+exit(0);                        // encerra o programa com código 0
 ```
 
 ### JSON remoto: `getJson`
