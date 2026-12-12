@@ -561,6 +561,21 @@ sock.send("Olá aliens!");
 sock.close();
 ```
 
+No Djavi para ter um socket server basta TcpSocket receber o primeiro construtor vazio, simples!
+
+```d
+// Monta o socket como servidor na pora 2222
+auto sock = new TcpSocket("",2222);
+sock.connect();
+
+writeln("Esperando... ");
+
+// Quando alguem envia um pacote e fecha a conexão, o pacote é retornado em resposta
+auto resposta = sock.receive();
+
+// Imprime a resposta recebida apos o cliente fechar a conexão de envio
+writeln("Resposta: {$resposta}");
+```
 
 
 

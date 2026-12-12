@@ -1,0 +1,8 @@
+void main(){
+  // Monta o scoket como servidor na pora 2222
+  auto sock = new TcpSocket("",2222);
+  sock.connect();   
+  writeln("Esperando");
+  auto resposta = sock.receive();
+  writeln("Resposta: {$resposta}");
+}
