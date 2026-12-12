@@ -542,11 +542,27 @@ writeln(exists("nomes.txt"));
 remove("nomes.txt");
 ```
 
-### Sockets TCP: `TcpSocket`
+### Abrindo socket TCP simples: `TcpSocket`
 
 `TcpSocket` é um objeto embutido. `new TcpSocket(host, porta)` apenas
 configura o destino; a conexão acontece em `connect()` ou no primeiro
 `send()`/`receive()`.
+Veja um exemplo simples:
+
+```d
+string target = "92.118.39.248";
+// Abre socket para o host alvo na porta 22
+auto sock = new TcpSocket(target,22);
+// Conecta
+sock.connect();
+// Manda o pacote
+sock.send("Olá aliens!");
+// Fecha a conexão
+sock.close();
+```
+
+
+
 
 ### MySQL (banco de dados, embutido)
 

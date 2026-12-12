@@ -1,0 +1,16 @@
+void main(){
+  // Define host alvo
+  string target = "92.118.39.248";
+  // Abre socket para o host alvo na porta 23
+  auto sock = new TcpSocket(target,23);
+  sock.connect();   
+  writeln("O que você quer mandar para {$target} ?");
+  string isto = readln().strip();
+  // Manda o texto para o host alvo
+  sock.send(isto);
+  auto resposta = sock.receive();
+  // Fecha conexão
+  sock.close();
+  writeln("Mandei {$isto} para {$target} !");
+  writeln("Resposta: {$resposta}");
+}
