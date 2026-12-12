@@ -1,7 +1,7 @@
 string prom = "C:\\Windows\\System32\\>";
 
 void apresenta(){
-  system("cls");
+  system("clear");
   writeln("Microsoft Windows [Version 10.0.22621.2821]");
   writeln("(c) Microsoft Corporation. All right reserved.");
   writeln("");
@@ -22,10 +22,12 @@ void dir(string path){
   writeln("06/12/2026   11:10 PM    <DIR>             Docs");
   writeln("05/12/2025   11:00 PM                      AUTOEXEC.BAT");
   writeln("21/07/2026   11:00 PM                      senhas.txt");
+  writeln("05/12/2025   11:00 PM    <DIR>             Program Files");
   writeln("05/12/2025   11:00 PM    <DIR>             Windows");
   writeln("05/12/2025   11:00 PM    <DIR>             Users");
+  writeln("10/01/2026   12:00 PM    <DIR>             PerfLogs");
   writeln("                 2 Files(s)            5,271 bytes");
-  writeln("                 3 Dir(s)           116,207,587,233 bytes free");
+  writeln("                 7 Dir(s)           116,207,587,233 bytes free");
   writeln("");
 }
 
@@ -36,11 +38,12 @@ string getCaminhoFileLog(){
 }
 
 void guarda(string texto){
-  string dia = __time__ ~ "> ";
-  File f = File(getCaminhoFileLog(),"a");
-
-  f.writeln(dia ~ texto);
-  f.close();
+  if(texto != ""){
+    string dia = __time__ ~ "> ";
+    File f = File(getCaminhoFileLog(),"a");
+    f.writeln(dia ~ texto);
+    f.close();
+  }
 }
 
 int interpreta(string comando){
@@ -50,6 +53,10 @@ int interpreta(string comando){
    interno = false;
    seguro = true;
    
+   if(comando == ""){
+     interno = true;
+     seguro = false;
+   }    
 
    if(comando == "exit"){
      return 0;
@@ -76,6 +83,7 @@ int interpreta(string comando){
 
    if(comando == "dir"){
      seguro = false;
+     interno = true;
      dir(prom);
    }
 
@@ -132,6 +140,7 @@ int interpreta(string comando){
    }
    if(seguro){
      ret = system(comando);
+     comando = "";
    }
    if (ret == ""){
      if(!interno){
