@@ -688,7 +688,7 @@ O Djavi já é útil e gera programas reais, mas ainda é um subconjunto. Ainda
 não existem, por exemplo:
 
 - classes e structs definidos pelo usuário;
-- templates, enums, arrays associativos e `mixin`;
+- templates, enums e `mixin`;
 - múltiplos `catch` e classes de exceção personalizadas;
 - herança, interfaces e polimorfismo;
 - ponteiros/FFI/`hardware` apenas em subconjunto seguro (sem BIOS real;

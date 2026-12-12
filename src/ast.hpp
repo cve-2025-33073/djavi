@@ -16,15 +16,19 @@ namespace djavi {
 
 // ---------------------------------------------------------------------------
 // Tipo da linguagem. Exemplos: int, string, double, int[] (vetor de int),
-// int[][] (matriz), auto (tipo deduzido).
+// int[][] (matriz), auto (tipo deduzido), string[string] (array associativo).
 // ---------------------------------------------------------------------------
 struct Type {
     std::string base;   // nome base do tipo ("int", "string", ...)
     int arrayDepth = 0; // quantidade de "[]" depois do tipo
     int pointerDepth = 0; // quantidade de '*' depois do tipo
     bool isAuto = false;
+    // Array associativo: valor=base(+arrayDepth/pointerDepth), indice=assocKey.
+    // Ex: string[string] => base="string", assocKey.base="string".
+    std::shared_ptr<Type> assocKey;
 
     bool empty() const { return base.empty(); }
+    bool isAssoc() const { return assocKey != nullptr; }
 };
 
 // ---------------------------------------------------------------------------
@@ -135,6 +139,11 @@ struct Ternary : Expr {
 // Literal de vetor: [1, 2, 3]. O bytecode monta o vetor em tempo de execucao.
 struct ArrayLit : Expr {
     std::vector<ExprPtr> elems;
+};
+
+// Literal de array associativo: ["chave": valor, ...]
+struct AssocArrayLit : Expr {
+    std::vector<std::pair<ExprPtr, ExprPtr>> elems;
 };
 
 // ---------------------------------------------------------------------------

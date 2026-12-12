@@ -1,0 +1,39 @@
+import std.stdio;
+
+int main() {
+    auto handler = mysql_connect("__mock__", 3306, "root", "1234", "Automoveis");
+    string sql = "SELECT modelo FROM Carros WHERE dono='Bill Gates'";
+    handler.query(sql);
+    if (handler.lines() > 0) {
+        string[string] modelos = handler.mysql_fetch_array();
+        string model = modelos["modelo"];
+        writeln(model);
+    }
+
+    auto h2 = mysql_connect("__mock__", 3306, "root", "1234", "Automoveis2");
+    h2.query("SELECT modelo FROM Carros WHERE dono='Bill Gates'");
+    string[string] modelos;
+    while (h2.ready()) {
+        modelos = h2.mysql_fetch_array();
+        writeln(modelos["modelo"]);
+    }
+    h2.close();
+
+    auto h3 = mysql_connect("__mock__", 3306, "root", "1234", "Automoveis");
+    try {
+        h3.lines();
+    } catch (Exception e) {
+        writeln(e.message);
+    }
+    try {
+        h3.ready();
+    } catch (Exception e) {
+        writeln(e.message);
+    }
+    try {
+        h3.query("SINTAXE_ERRADA");
+    } catch (Exception e) {
+        writeln(e.message);
+    }
+    return 0;
+}

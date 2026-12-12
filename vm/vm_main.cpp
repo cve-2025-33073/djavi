@@ -75,6 +75,11 @@ struct Array {
     std::vector<Cell> items;
 };
 
+struct AssocArray {
+    std::vector<std::string> order;
+    std::unordered_map<std::string, Cell> items;
+};
+
 struct Object {
     std::string type;
     std::string message;
@@ -87,6 +92,16 @@ struct Object {
     DJAVI_SOCKET listenFd = DJAVI_INVALID_SOCKET;
     bool closed = false;
     void* nativeHandle = nullptr;
+    // MySQL
+    std::string dbUser;
+    std::string dbPass;
+    std::string dbName;
+    bool mysqlConnected = false;
+    bool mysqlQueried = false;
+    std::int64_t mysqlAffected = 0;
+    std::vector<std::vector<std::pair<std::string, std::string>>> mysqlRows;
+    std::size_t mysqlCursor = 0;
+    std::vector<std::string> mysqlCols;
 
     ~Object() {
         if (stream) stream->close();
@@ -115,7 +130,8 @@ struct Value {
         Object,
         Ref,
         Pointer,
-        Deleted
+        Deleted,
+        AssocArray
     };
 
     Kind kind = Kind::Null;
@@ -127,6 +143,7 @@ struct Value {
     std::int64_t status = 0;
     std::string s;
     std::shared_ptr<Array> arr;
+    std::shared_ptr<AssocArray> aarr;
     ObjectPtr obj;
     Cell ref;
 
@@ -171,6 +188,13 @@ struct Value {
         Value x;
         x.kind = Kind::Array;
         x.arr = std::move(v);
+        return x;
+    }
+
+    static Value assoc(std::shared_ptr<AssocArray> v) {
+        Value x;
+        x.kind = Kind::AssocArray;
+        x.aarr = std::move(v);
         return x;
     }
 
@@ -224,14 +248,27 @@ Value derefCopy(const Value& v) {
     return r;
 }
 
+
 Value deepCopy(const Value& v) {
     const Value& r = deref(v);
-    if (r.kind != Value::Kind::Array) return r;
-    auto out = std::make_shared<Array>();
-    out->items.reserve(r.arr->items.size());
-    for (const auto& item : r.arr->items)
-        out->items.push_back(makeCell(deepCopy(*item)));
-    return Value::array(std::move(out));
+    if (r.kind == Value::Kind::Array) {
+        auto out = std::make_shared<Array>();
+        out->items.reserve(r.arr->items.size());
+        for (const auto& item : r.arr->items)
+            out->items.push_back(makeCell(deepCopy(*item)));
+        return Value::array(std::move(out));
+    }
+    if (r.kind == Value::Kind::AssocArray) {
+        auto out = std::make_shared<AssocArray>();
+        out->order = r.aarr->order;
+        for (const auto& k : out->order) {
+            auto it = r.aarr->items.find(k);
+            if (it != r.aarr->items.end())
+                out->items[k] = makeCell(deepCopy(*it->second));
+        }
+        return Value::assoc(std::move(out));
+    }
+    return r;
 }
 
 Value normalize(const Value& v) { return derefCopy(v); }
@@ -246,6 +283,7 @@ bool truthy(const Value& v) {
     case Value::Kind::Char: return r.c != 0;
     case Value::Kind::String: return !r.s.empty();
     case Value::Kind::Array: return r.arr && !r.arr->items.empty();
+    case Value::Kind::AssocArray: return r.aarr && !r.aarr->items.empty();
     case Value::Kind::Object: return r.obj != nullptr;
     case Value::Kind::Pointer: return r.ref != nullptr;
     case Value::Kind::Deleted: return false;
@@ -280,6 +318,18 @@ std::string toString(const Value& v) {
         out += "]";
         return out;
     }
+    case Value::Kind::AssocArray: {
+        std::string out = "[";
+        for (std::size_t i = 0; i < r.aarr->order.size(); ++i) {
+            if (i) out += ", ";
+            const std::string& k = r.aarr->order[i];
+            out += "\"" + k + "\":";
+            auto it = r.aarr->items.find(k);
+            out += (it == r.aarr->items.end()) ? "null" : toString(*it->second);
+        }
+        out += "]";
+        return out;
+    }
     case Value::Kind::Object: {
         if (!r.obj) return "null";
         if (r.obj->type == "Exception") return r.obj->message;
@@ -290,6 +340,8 @@ std::string toString(const Value& v) {
                    std::to_string(r.obj->port) + ")";
         if (r.obj->type == "Library")
             return "Library(" + r.obj->path + ")";
+        if (r.obj->type == "MySQL")
+            return "MySQL(" + r.obj->host + ")";
         return r.obj->type;
     }
     case Value::Kind::Ref: return toString(*r.ref);
@@ -358,6 +410,8 @@ bool isIntegral(const Value& v) {
            r.kind == Value::Kind::Char;
 }
 
+
+
 std::int64_t asInt(const Value& v) {
     const Value& r = deref(v);
     switch (r.kind) {
@@ -379,6 +433,18 @@ double asFloat(const Value& v) {
     default: runtimeError("o valor '" + toString(r) + "' nao e um numero");
     }
 }
+
+static std::string assocKeyString(const Value& v) {
+    const Value& r = deref(v);
+    if (r.kind == Value::Kind::String) return r.s;
+    if (isIntegral(r)) return std::to_string(asInt(r));
+    if (r.kind == Value::Kind::Float) return formatFloat(r.f);
+    if (r.kind == Value::Kind::Bool) return r.b ? "true" : "false";
+    if (r.kind == Value::Kind::Char) return std::string(1, static_cast<char>(r.c));
+    if (r.kind == Value::Kind::Null) return "null";
+    runtimeError("chave de array associativo precisa ser texto ou numero");
+}
+
 
 int requireIndex(const Value& v) {
     if (!isIntegral(v))
@@ -1483,6 +1549,113 @@ std::string receiveText(Object& obj, bool oneLine) {
     return out;
 }
 
+static std::string shellQuote(const std::string& s) {
+    std::string out = "'";
+    for (char c : s) {
+        if (c == '\'') out += "'\\''";
+        else out += c;
+    }
+    out += "'";
+    return out;
+}
+
+static std::string findMysqlBin() {
+    static std::string cached;
+    static bool checked = false;
+    if (checked) return cached;
+    checked = true;
+    const char* cands[] = {"mariadb", "mysql", nullptr};
+    for (int i = 0; cands[i]; ++i) {
+        std::string cmd = std::string("command -v ") + cands[i] + " >/dev/null 2>&1";
+        if (std::system(cmd.c_str()) == 0) { cached = cands[i]; return cached; }
+    }
+    cached = "mysql";
+    return cached;
+}
+
+struct MysqlRunResult { int exitCode = 0; std::string out; std::string err; };
+
+static MysqlRunResult runMysqlCommand(const Object& obj, const std::string& sql, bool /*captureRows*/) {
+    std::string bin = findMysqlBin();
+    std::string cmd = bin + " --batch --raw";
+    cmd += " -h " + shellQuote(obj.host);
+    cmd += " -P " + std::to_string(obj.port);
+    cmd += " -u " + shellQuote(obj.dbUser);
+    if (!obj.dbName.empty()) cmd += " " + shellQuote(obj.dbName);
+    std::string prefix = "";
+    if (!obj.dbPass.empty()) prefix = "MYSQL_PWD=" + shellQuote(obj.dbPass) + " ";
+    std::string full = "printf '%s' " + shellQuote(sql) + " | " + prefix + cmd + " 2>&1; echo __DJAVI_MYSQL_STATUS__:$?";
+    FILE* pipe = DJAVI_POPEN(full.c_str(), "r");
+    MysqlRunResult r;
+    if (!pipe) { r.exitCode = -1; r.err = "popen falhou"; return r; }
+    char buf[4096];
+    std::string all;
+    while (std::fgets(buf, sizeof(buf), pipe)) all += buf;
+    DJAVI_PCLOSE(pipe);
+    std::string marker = "__DJAVI_MYSQL_STATUS__:";
+    std::size_t p = all.rfind(marker);
+    if (p != std::string::npos) {
+        std::string code = all.substr(p + marker.size());
+        while (!code.empty() && (code.back()=='\n'||code.back()=='\r'||code.back()==' ')) code.pop_back();
+        try { r.exitCode = std::stoi(code); } catch (...) { r.exitCode = -1; }
+        r.out = all.substr(0, p);
+    } else {
+        r.out = all;
+        r.exitCode = 0;
+    }
+    while (!r.out.empty() && (r.out.back()=='\n' || r.out.back()=='\r')) r.out.pop_back();
+    return r;
+}
+
+static void mysqlEnsureConnected(Object& obj) {
+    if (!obj.mysqlConnected || obj.closed)
+        runtimeError("Ops! A conexao com o banco MySQL nao esta aberta.");
+}
+
+static void mysqlEnsureQueried(Object& obj) {
+    mysqlEnsureConnected(obj);
+    if (!obj.mysqlQueried)
+        runtimeError("Ops! Você jogou o carro na frente dos bois ao querer gerenciar um banco sem usar query!");
+}
+
+static std::size_t approxMemAvailable() {
+    // estimativa simples: RAM total + swap total via /proc/meminfo (Linux)
+    std::ifstream in("/proc/meminfo");
+    std::string key, unit;
+    std::size_t kb = 0;
+    std::size_t memTotal=0, swapTotal=0;
+    while (in >> key >> kb >> unit) {
+        if (key == "MemTotal:") memTotal = kb;
+        else if (key == "SwapTotal:") swapTotal = kb;
+    }
+    if (memTotal == 0) return static_cast<std::size_t>(-1);
+    return (memTotal + swapTotal) * 1024;
+}
+
+static Value mysqlConnect(const std::vector<Value>& args) {
+    checkArgs(args, 5, 5, "mysql_connect");
+    auto obj = std::make_shared<Object>();
+    obj->type = "MySQL";
+    obj->host = argString(args, 0, "mysql_connect");
+    obj->port = argInt(args, 1, "mysql_connect");
+    obj->dbUser = argString(args, 2, "mysql_connect");
+    obj->dbPass = argString(args, 3, "mysql_connect");
+    obj->dbName = argString(args, 4, "mysql_connect");
+    obj->closed = false;
+    obj->mysqlConnected = true;
+    obj->mysqlQueried = false;
+    if (obj->host == "__mock__") {
+        return Value::object(obj);
+    }
+    // testa conexao com query trivial
+    MysqlRunResult r = runMysqlCommand(*obj, "SELECT 1", true);
+    if (r.exitCode != 0) {
+        std::string msg = r.out;
+        runtimeError("Nao consegui conectar ao MySQL: " + (msg.empty() ? std::string("erro desconhecido") : msg));
+    }
+    return Value::object(obj);
+}
+
 Value invokeObject(const Value& receiver, const std::string& method,
                    const std::vector<Value>& args) {
     Object& obj = requireObject(receiver, "objeto");
@@ -1570,6 +1743,155 @@ Value invokeObject(const Value& receiver, const std::string& method,
             }
             obj.closed = true;
             return Value::null();
+        }
+        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
+    }
+
+    if (obj.type == "MySQL") {
+        if (method == "close") {
+            obj.closed = true;
+            obj.mysqlConnected = false;
+            obj.mysqlQueried = false;
+            obj.mysqlRows.clear();
+            obj.mysqlCols.clear();
+            obj.mysqlCursor = 0;
+            obj.mysqlAffected = 0;
+            return Value::null();
+        }
+        if (method == "query") {
+            mysqlEnsureConnected(obj);
+            checkArgs(args, 1, 1, "query");
+            std::string sql = argString(args, 0, "query");
+            obj.mysqlRows.clear();
+            obj.mysqlCols.clear();
+            obj.mysqlCursor = 0;
+            obj.mysqlAffected = 0;
+            obj.mysqlQueried = true;
+
+            if (obj.host == "__mock__") {
+                // Mock simples para testes locais/deterministicos.
+                auto up = sql;
+                for (auto& c : up) c = (char)std::toupper((unsigned char)c);
+                auto has = [&](const std::string& s){ return up.find(s) != std::string::npos; };
+                if (has("SINTAXE_ERRADA") || has("SELEC ")) {
+                    runtimeError("Ops! Clausula para MySQL tem erro e não segue o padrão SQL, formule melhor!");
+                }
+                if (has("SELECT") && has("MODELO") && has("CARROS")) {
+                    if (has("WHERE") && has("BILL GATES")) {
+                        obj.mysqlCols = {"modelo"};
+                        // suporta dois modelos se tabela mock "dois" estiver indicada
+                        if (obj.dbName == "Automoveis2") {
+                            obj.mysqlRows.push_back({{"modelo","Tesla Model S"}});
+                            obj.mysqlRows.push_back({{"modelo","Porsche Taycan"}});
+                        } else {
+                            obj.mysqlRows.push_back({{"modelo","Tesla Model S"}});
+                        }
+                    } else {
+                        obj.mysqlCols = {"modelo"};
+                    }
+                } else if (has("SELECT") && has("NOME") && has("USUARIOS")) {
+                    obj.mysqlCols = {"nome","idade"};
+                    obj.mysqlRows.push_back({{"nome","Ana"},{"idade","20"}});
+                    obj.mysqlRows.push_back({{"nome","Beto"},{"idade","30"}});
+                } else if (has("SELECT")) {
+                    // SELECT generico: sem linhas
+                    obj.mysqlCols = {"valor"};
+                } else if (has("INSERT") || has("UPDATE") || has("DELETE") || has("CREATE") || has("DROP")) {
+                    obj.mysqlAffected = 0;
+                } else {
+                    // comando desconhecido no mock
+                    obj.mysqlAffected = 0;
+                }
+                if (!obj.mysqlRows.empty()) obj.mysqlAffected = (std::int64_t)obj.mysqlRows.size();
+                return Value::null();
+            }
+
+            MysqlRunResult r = runMysqlCommand(obj, sql, true);
+            if (r.exitCode != 0) {
+                std::string out = r.out;
+                if (out.find("ERROR") != std::string::npos || out.find("error") != std::string::npos) {
+                    runtimeError("Ops! Clausula para MySQL tem erro e não segue o padrão SQL, formule melhor!");
+                }
+                runtimeError("Ops! Clausula para MySQL tem erro e não segue o padrão SQL, formule melhor!");
+            }
+            std::string out = r.out;
+            std::size_t avail = approxMemAvailable();
+            if (avail != static_cast<std::size_t>(-1) && out.size() > avail) {
+                runtimeError("Ops! Você não tem tanta memória para suportar o resultado requerido do banco, banco gordo demais!");
+            }
+            if (out.empty()) {
+                // comando sem resultado (INSERT/UPDATE/DELETE): tenta ROW_COUNT()
+                MysqlRunResult rc = runMysqlCommand(obj, "SELECT ROW_COUNT()", true);
+                if (rc.exitCode == 0 && !rc.out.empty()) {
+                    // formato: header ROW_COUNT() \n valor
+                    std::vector<std::string> l2; std::string c2;
+                    for (size_t i=0;i<rc.out.size();++i){ if(rc.out[i]=='\n'){l2.push_back(c2); c2.clear();} else if(rc.out[i]!='\r') c2.push_back(rc.out[i]); }
+                    l2.push_back(c2);
+                    if (l2.size() >= 2) {
+                        try { obj.mysqlAffected = std::stoll(l2.back()); } catch (...) { obj.mysqlAffected = 0; }
+                    }
+                }
+                return Value::null();
+            }
+            std::vector<std::string> lines;
+            std::string cur;
+            for (std::size_t i = 0; i < out.size(); ++i) {
+                if (out[i] == '\n') { lines.push_back(cur); cur.clear(); }
+                else if (out[i] == '\r') { }
+                else cur.push_back(out[i]);
+            }
+            lines.push_back(cur);
+            if (!lines.empty() && lines.back().empty()) lines.pop_back();
+            if (lines.empty()) { obj.mysqlAffected = 0; return Value::null(); }
+            auto splitTabs = [](const std::string& line){
+                std::vector<std::string> cols;
+                std::string c;
+                for (size_t i=0;i<line.size();++i){ if(line[i]=='\t'){cols.push_back(c); c.clear();} else c.push_back(line[i]); }
+                cols.push_back(c);
+                return cols;
+            };
+            obj.mysqlCols = splitTabs(lines[0]);
+            bool looksTable = obj.mysqlCols.size() > 1 || (lines.size() > 1);
+            if (!looksTable) {
+                // pode ser resultado escalar de comando; trata como sem linhas
+                obj.mysqlAffected = 0; obj.mysqlCols.clear(); return Value::null();
+            }
+            for (std::size_t i = 1; i < lines.size(); ++i) {
+                if (lines[i].empty() && i + 1 == lines.size()) continue;
+                std::vector<std::string> vals = splitTabs(lines[i]);
+                std::vector<std::pair<std::string,std::string>> row;
+                for (std::size_t c = 0; c < obj.mysqlCols.size(); ++c) {
+                    std::string v = (c < vals.size()) ? vals[c] : "NULL";
+                    if (v == "NULL") v = "";
+                    row.push_back({obj.mysqlCols[c], v});
+                }
+                obj.mysqlRows.push_back(std::move(row));
+            }
+            obj.mysqlAffected = static_cast<std::int64_t>(obj.mysqlRows.size());
+            return Value::null();
+        }
+        if (method == "lines") {
+            if (!obj.mysqlConnected || obj.closed) return Value::integer(-9);
+            mysqlEnsureQueried(obj);
+            return Value::integer(obj.mysqlAffected);
+        }
+        if (method == "ready") {
+            mysqlEnsureQueried(obj);
+            return Value::boolean(obj.mysqlCursor < obj.mysqlRows.size());
+        }
+        if (method == "mysql_fetch_array") {
+            mysqlEnsureQueried(obj);
+            if (obj.mysqlCursor >= obj.mysqlRows.size()) {
+                // retorna array associativo vazio
+                return Value::assoc(std::make_shared<AssocArray>());
+            }
+            auto row = obj.mysqlRows[obj.mysqlCursor++];
+            auto aa = std::make_shared<AssocArray>();
+            for (auto& kv : row) {
+                if (aa->items.find(kv.first) == aa->items.end()) aa->order.push_back(kv.first);
+                aa->items[kv.first] = makeCell(Value::string(kv.second));
+            }
+            return Value::assoc(std::move(aa));
         }
         runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
     }
@@ -1667,6 +1989,9 @@ Value foreignCall(const Value& base, const std::string& method, const std::vecto
 }
 
 Value nativeCall(const std::string& name, const std::vector<Value>& args) {
+    if (name == "mysql_connect") {
+        return mysqlConnect(args);
+    }
     if (name == "environment.get") {
         checkArgs(args, 1, 2, "environment.get");
         std::string key = argString(args, 0, "environment.get");
@@ -2240,29 +2565,74 @@ private:
             push(Value::array(std::move(arr)));
             break;
         }
+        case Op::MakeAssoc: {
+            std::uint32_t n = readU32(code, f.pc);
+            auto aa = std::make_shared<AssocArray>();
+            std::vector<std::pair<std::string, Value>> tmp(n);
+            for (std::uint32_t i = 0; i < n; ++i) {
+                std::uint32_t pos = n - 1 - i;
+                Value val = normalize(pop());
+                Value key = pop();
+                tmp[pos] = {assocKeyString(key), std::move(val)};
+            }
+            for (auto& kv : tmp) {
+                if (aa->items.find(kv.first) == aa->items.end()) aa->order.push_back(kv.first);
+                aa->items[kv.first] = makeCell(std::move(kv.second));
+            }
+            push(Value::assoc(std::move(aa)));
+            break;
+        }
         case Op::IndexGet: {
             Value idx = pop();
             Value base = pop();
             const Value& b = deref(base);
-            int i = requireIndex(idx);
-            if (b.kind == Value::Kind::Array) {
-                if (i < 0 || static_cast<std::size_t>(i) >= b.arr->items.size())
-                    runtimeError("indice " + std::to_string(i) +
-                                 " fora dos limites do vetor");
-                push(derefCopy(*b.arr->items[static_cast<std::size_t>(i)]));
-            } else if (b.kind == Value::Kind::String) {
-                if (i < 0 || static_cast<std::size_t>(i) >= b.s.size())
-                    runtimeError("indice fora dos limites do texto");
-                push(Value::character(
-                    static_cast<unsigned char>(b.s[static_cast<std::size_t>(i)])));
+            if (b.kind == Value::Kind::AssocArray) {
+                std::string k = assocKeyString(idx);
+                auto it = b.aarr->items.find(k);
+                if (it == b.aarr->items.end())
+                    runtimeError("Ei cara, você gerou um ArrayIndexOutOfBoundsException, aprenda mexer em arrays!");
+                push(derefCopy(*it->second));
             } else {
-                runtimeError("so posso indexar vetores ou textos");
+                int i = requireIndex(idx);
+                if (b.kind == Value::Kind::Array) {
+                    if (i < 0 || static_cast<std::size_t>(i) >= b.arr->items.size())
+                        runtimeError("Ei cara, você gerou um ArrayIndexOutOfBoundsException, aprenda mexer em arrays!");
+                    push(derefCopy(*b.arr->items[static_cast<std::size_t>(i)]));
+                } else if (b.kind == Value::Kind::String) {
+                    if (i < 0 || static_cast<std::size_t>(i) >= b.s.size())
+                        runtimeError("Ei cara, você gerou um ArrayIndexOutOfBoundsException, aprenda mexer em arrays!");
+                    push(Value::character(
+                        static_cast<unsigned char>(b.s[static_cast<std::size_t>(i)])));
+                } else {
+                    runtimeError("so posso indexar vetores, textos ou arrays associativos");
+                }
             }
             break;
         }
         case Op::IndexRef: {
             Value idx = pop();
             Value base = pop();
+            if (base.kind == Value::Kind::Ref) {
+                const Value& arrValue = deref(*base.ref);
+                if (arrValue.kind == Value::Kind::AssocArray) {
+                    std::string k = assocKeyString(idx);
+                    auto& aa = *arrValue.aarr;
+                    auto it = aa.items.find(k);
+                    if (it == aa.items.end()) {
+                        aa.order.push_back(k);
+                        auto cell = makeCell(Value::null());
+                        aa.items[k] = cell;
+                        push(Value::reference(cell));
+                    } else {
+                        push(Value::reference(it->second));
+                    }
+                    break;
+                }
+            } else {
+                Value normalized = normalize(base);
+                if (normalized.kind == Value::Kind::AssocArray)
+                    runtimeError("nao consegui alterar este array associativo");
+            }
             Cell cell;
             Value normalized;
             const Value* arrValue = nullptr;
@@ -2273,13 +2643,47 @@ private:
                 arrValue = &normalized;
             }
             if (arrValue->kind != Value::Kind::Array)
-                runtimeError("so posso alterar elementos de vetores");
+                runtimeError("so posso alterar elementos de vetores ou arrays associativos");
             int i = requireIndex(idx);
             if (i < 0 || static_cast<std::size_t>(i) >= arrValue->arr->items.size())
-                runtimeError("indice " + std::to_string(i) +
-                             " fora dos limites do vetor");
+                runtimeError("Ei cara, você gerou um ArrayIndexOutOfBoundsException, aprenda mexer em arrays!");
             cell = arrValue->arr->items[static_cast<std::size_t>(i)];
             push(Value::reference(cell));
+            break;
+        }
+        case Op::IndexHas: {
+            // pilha: base, key (key empilhada por ultimo)
+            Value key = pop();
+            Value base = pop();
+            const Value& b = deref(base);
+            if (b.kind == Value::Kind::AssocArray) {
+                std::string k = assocKeyString(key);
+                push(Value::boolean(b.aarr->items.find(k) != b.aarr->items.end()));
+            } else if (b.kind == Value::Kind::Array) {
+                int i = requireIndex(key);
+                push(Value::boolean(i >= 0 && static_cast<std::size_t>(i) < b.arr->items.size()));
+            } else {
+                push(Value::boolean(false));
+            }
+            break;
+        }
+        case Op::IndexDel: {
+            Value key = pop();
+            Value base = pop();
+            const Value& b = deref(base);
+            if (b.kind == Value::Kind::AssocArray) {
+                std::string k = assocKeyString(key);
+                auto it = b.aarr->items.find(k);
+                if (it != b.aarr->items.end()) {
+                    b.aarr->items.erase(it);
+                    b.aarr->order.erase(std::remove(b.aarr->order.begin(), b.aarr->order.end(), k), b.aarr->order.end());
+                    push(Value::boolean(true));
+                } else {
+                    push(Value::boolean(false));
+                }
+            } else {
+                runtimeError("'remove' so funciona em arrays associativos");
+            }
             break;
         }
         case Op::Len: {
@@ -2287,10 +2691,12 @@ private:
             const Value& r = deref(v);
             if (r.kind == Value::Kind::Array)
                 push(Value::integer(static_cast<std::int64_t>(r.arr->items.size())));
+            else if (r.kind == Value::Kind::AssocArray)
+                push(Value::integer(static_cast<std::int64_t>(r.aarr->items.size())));
             else if (r.kind == Value::Kind::String)
                 push(Value::integer(static_cast<std::int64_t>(r.s.size())));
             else
-                runtimeError("length so funciona em vetores e textos");
+                runtimeError("length so funciona em vetores, arrays associativos e textos");
             break;
         }
         case Op::Copy: {

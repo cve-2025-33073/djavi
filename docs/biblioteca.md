@@ -55,6 +55,28 @@ Imports que não encontram arquivo local continuam sendo aceitos como módulos
 embutidos/opcionais. Isso mantém compatibilidade com `import std.stdio;`
 mesmo quando a pasta `std/stdio` não existe.
 
+## 2. Arrays associativos
+
+Arrays associativos usam uma chave (por exemplo `string`) em vez de índice numérico:
+
+```d
+string[string] telefones = ["Bozo": "236-0873", "SAMU": "192", "Policia": "190"];
+string telefone = telefones["Policia"]; // "190"
+telefone = telefones["Bozo"];           // "236-0873"
+```
+
+Operações suportadas:
+
+- leitura por chave: `aa["chave"]`
+- atribuição/inserção: `aa["nova"] = "valor";`
+- presença de chave: `"chave" in aa` (retorna `bool`)
+- remoção: `aa.remove("chave")`
+- tamanho: `aa.length`
+
+Ao consultar um índice/chave inexistente (em array associativo ou numérico), o Djavi lança
+uma exceção com a mensagem:
+`Ei cara, você gerou um ArrayIndexOutOfBoundsException, aprenda mexer em arrays!`
+
 ## 2. Strings e utilitários
 
 ```d
@@ -367,12 +389,42 @@ delete pt;           // invalida o alvo
   `lib:::simbolo(args...)` (convenção C simples, até 4 args inteiros/ponteiro,
   retorno inteiro). `delete lib;` libera o handle.
 
-## 9. Limitações atuais
+## 9. MySQL (embutido)
 
-- `File`, `TcpSocket` e `Exception` são objetos nativos embutidos, não
+Conexão estilo simples (parecida com PHP), usando o cliente `mysql`/`mariadb` do sistema:
+
+```d
+auto handler = mysql_connect("javanunes.com", 3306, "root", "1234", "receitas");
+string sql = "SELECT modelo FROM Carros WHERE dono='Bill Gates'";
+handler.query(sql);
+
+if (handler.lines() > 0) {
+    string[string] row = handler.mysql_fetch_array();
+    writeln(row["modelo"]);
+}
+handler.close();
+```
+
+Métodos:
+
+- `mysql_connect(host, porta, usuario, senha, banco)` → retorna um handler MySQL.
+- `handler.query(sql)` — executa SQL (SELECT/INSERT/UPDATE/DELETE...). Deve ser chamado antes dos demais (exceto `close()`).
+- `handler.lines()` — número de linhas retornadas/afetadas; `-9` em erro/estado inválido.
+- `handler.ready()` — `true` enquanto houver linhas a ler.
+- `handler.mysql_fetch_array()` — retorna a próxima linha como array associativo `string[string]` (nome do campo → valor).
+- `handler.close()` — fecha e limpa o estado.
+
+Erros gerados:
+
+- usar `lines/ready/mysql_fetch_array` antes de `query()`: `Ops! Você jogou o carro na frente dos bois ao querer gerenciar um banco sem usar query!`
+- SQL inválido: `Ops! Clausula para MySQL tem erro e não segue o padrão SQL, formule melhor!`
+- resultado maior que RAM+swap: `Ops! Você não tem tanta memória para suportar o resultado requerido do banco, banco gordo demais!`
+
+## 10. Limitações atuais
+
+- `File`, `TcpSocket`, `Exception` e `MySQL` são objetos nativos embutidos, não
   classes definidas pelo usuário.
-- Ainda não existem classes/structs genéricos, templates, enums, arrays
-  associativos, mixins, herança, múltiplos `catch` nem exceções
-  personalizadas.
+- Ainda não existem classes/structs genéricos, templates, enums, mixins,
+  herança, múltiplos `catch` nem exceções personalizadas.
 - O `import` já carrega arquivos e pastas inteiras; os recursos de linguagem
   acima precisam ser implementados antes de serem importados.

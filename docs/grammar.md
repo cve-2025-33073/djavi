@@ -16,7 +16,7 @@ TopDecl     = Type Ident ( "(" [ Params ] ")" ( Block | ";" )
 Params      = Param { "," Param } ;
 Param       = [ "global" ] Type Ident [ "=" Expr ] ;
 
-Type        = TypeName { "[" "]" } ;
+Type        = TypeName [ "[" Type "]" ] { "[" "]" } ;
 TypeName    = "void" | "bool" | "char" | "byte" | "ubyte" | "short"
             | "ushort" | "int" | "uint" | "long" | "ulong" | "float"
             | "double" | "real" | "string" | "json" | "size_t" | "auto"
@@ -63,7 +63,7 @@ BitOr       = BitXor { "|" BitXor } ;
 BitXor      = BitAnd { "^" BitAnd } ;
 BitAnd      = Equality { "&" Equality } ;
 Equality    = Relational { ( "==" | "!=" ) Relational } ;
-Relational  = Shift { ( "<" | ">" | "<=" | ">=" ) Shift } ;
+Relational  = Shift { ( "<" | ">" | "<=" | ">=" | "in" ) Shift } ;
 Shift       = Additive { ( "<<" | ">>" ) Additive } ;
 Additive    = Multiplicative { ( "+" | "-" | "~" ) Multiplicative } ;
 Multiplicative = Unary { ( "*" | "/" | "%" ) Unary } ;

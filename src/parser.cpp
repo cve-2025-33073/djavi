@@ -94,6 +94,20 @@ Type Parser::parseType() {
         advance();
         ++t.pointerDepth;
     }
+    // Array associativo: valor[tipoChave] (ex.: string[string]).
+    if (check("[")) {
+        size_t save = pos_;
+        advance(); // [
+        if (cur().kind == TokKind::Identifier && isTypeKeyword(cur().text)) {
+            Type key = parseType();
+            if (check("]")) {
+                advance(); // ]
+                t.assocKey = std::make_shared<Type>(std::move(key));
+                return t;
+            }
+        }
+        pos_ = save;
+    }
     while (check("[") && peekAt(1).is("]")) {
         advance();
         advance();
@@ -128,6 +142,17 @@ bool Parser::looksLikeVarDecl() const {
 
     ++i;
     while (i < toks_.size() && toks_[i].is("*")) ++i;
+    // array associativo: tipo[tipoChave]
+    if (i + 2 < toks_.size() && toks_[i].is("[") &&
+        toks_[i + 1].kind == TokKind::Identifier &&
+        isTypeKeyword(toks_[i + 1].text)) {
+        size_t j = i + 2;
+        while (j < toks_.size() && toks_[j].is("*")) ++j;
+        while (j + 1 < toks_.size() && toks_[j].is("[") && toks_[j + 1].is("]"))
+            j += 2;
+        if (j < toks_.size() && toks_[j].is("]"))
+            i = j + 1;
+    }
     while (i + 1 < toks_.size() && toks_[i].is("[") && toks_[i + 1].is("]"))
         i += 2;
     return i < toks_.size() && toks_[i].kind == TokKind::Identifier;
@@ -584,7 +609,7 @@ static int binPrec(const std::string& op) {
     if (op == "^") return 4;
     if (op == "&") return 5;
     if (op == "==" || op == "!=") return 6;
-    if (op == "<" || op == ">" || op == "<=" || op == ">=") return 7;
+    if (op == "<" || op == ">" || op == "<=" || op == ">=" || op == "in") return 7;
     if (op == "<<" || op == ">>") return 8;
     if (op == "+" || op == "-" || op == "~") return 9; // ~ concatena texto
     if (op == "*" || op == "/" || op == "%") return 10;
@@ -631,7 +656,11 @@ ExprPtr Parser::parseTernary() {
 ExprPtr Parser::parseBinary(int minPrec) {
     ExprPtr left = parseUnary();
     for (;;) {
-        int prec = (cur().kind == TokKind::Punct) ? binPrec(cur().text) : 0;
+        std::string opText = cur().text;
+        bool isIn = (cur().kind == TokKind::Identifier && opText == "in");
+        int prec = 0;
+        if (cur().kind == TokKind::Punct) prec = binPrec(opText);
+        else if (isIn) prec = binPrec("in");
         if (prec == 0 || prec < minPrec) break;
         std::string op = advance().text;
         ExprPtr right = parseBinary(prec + 1);
@@ -812,17 +841,37 @@ ExprPtr Parser::parsePrimary() {
         return e;
     }
 
-    // Literal de vetor: [1, 2, 3]
+    // Literal de vetor [1,2] ou array associativo ["a": 1, "b": 2]
     if (match("[")) {
+        if (check("]")) {
+            advance();
+            auto a = std::make_unique<ArrayLit>();
+            a->line = t.line;
+            a->col = t.col;
+            return a;
+        }
+        ExprPtr first = parseExpression();
+        if (match(":")) {
+            auto aa = std::make_unique<AssocArrayLit>();
+            aa->line = t.line;
+            aa->col = t.col;
+            aa->elems.push_back({std::move(first), parseExpression()});
+            while (match(",")) {
+                if (check("]")) break;
+                ExprPtr k = parseExpression();
+                expect(":", "esperava ':' entre a chave e o valor do array associativo");
+                aa->elems.push_back({std::move(k), parseExpression()});
+            }
+            expect("]", "esperava ']' para fechar o array associativo");
+            return aa;
+        }
         auto a = std::make_unique<ArrayLit>();
         a->line = t.line;
         a->col = t.col;
-        if (!check("]")) {
-            for (;;) {
-                a->elems.push_back(parseExpression());
-                if (match(",")) continue;
-                break;
-            }
+        a->elems.push_back(std::move(first));
+        while (match(",")) {
+            if (check("]")) break;
+            a->elems.push_back(parseExpression());
         }
         expect("]", "esperava ']' para fechar o vetor");
         return a;

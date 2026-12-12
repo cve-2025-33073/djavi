@@ -195,6 +195,10 @@ bool nativeCallName(const std::string& name, std::string& native) {
         native = "environment.remove";
         return true;
     }
+    if (name == "mysql_connect") {
+        native = "mysql_connect";
+        return true;
+    }
 
     if (name == "std.file.read" || name == "file.read") {
         native = "std.file.read";
@@ -411,6 +415,11 @@ bc::FunctionInfo FnCompiler::info() const {
 }
 
 void FnCompiler::pushDefault(const Type& t) {
+    if (t.isAssoc()) {
+        emit(bc::Op::MakeAssoc);
+        emitU32(0);
+        return;
+    }
     if (t.arrayDepth > 0) {
         emit(bc::Op::MakeArray);
         emitU32(0);
@@ -471,6 +480,7 @@ bc::Op FnCompiler::binaryEnum(const std::string& op, int line, int col) const {
     if (op == "<=") return bc::Op::Le;
     if (op == ">") return bc::Op::Gt;
     if (op == ">=") return bc::Op::Ge;
+    if (op == "in") return bc::Op::IndexHas;
     error("operador '" + op + "' nao e suportado pelo backend Djavi", line, col);
 }
 
@@ -729,6 +739,18 @@ void FnCompiler::compileCall(const Call& c) {
         }
         std::string fullName;
         if (flattenCalleeName(c.callee.get(), fullName)) {
+            // Nao confundir environment.remove/remove nativo com remove() de array associativo.
+            std::string nativeCheck;
+            if (m->name == "remove" && nativeCallName(fullName, nativeCheck)) {
+                // cai no tratamento de native call abaixo
+            } else if (m->name == "remove") {
+                if (c.args.size() != 1)
+                    error("remove espera exatamente 1 argumento (a chave)", c.line, c.col);
+                compileExpr(*m->base);
+                compileExpr(*c.args[0]);
+                emit(bc::Op::IndexDel);
+                return;
+            }
             if (fullName == "Thread.sleep" || fullName == "std.concurrency.Thread.sleep") {
                 if (c.args.size() != 1)
                     error("Thread.sleep espera exatamente 1 argumento (milessegundos)", c.line, c.col);
@@ -983,6 +1005,13 @@ void FnCompiler::compileExpr(const Expr& e) {
         return;
     }
     if (auto* x = dynamic_cast<const Binary*>(&e)) {
+        if (x->op == "in") {
+            // "chave in aa" => aa contem chave?
+            compileExpr(*x->rhs);
+            compileExpr(*x->lhs);
+            emit(bc::Op::IndexHas);
+            return;
+        }
         compileBinaryOp(*x);
         return;
     }
@@ -1059,6 +1088,15 @@ void FnCompiler::compileExpr(const Expr& e) {
     if (auto* x = dynamic_cast<const ArrayLit*>(&e)) {
         for (const auto& elem : x->elems) compileExpr(*elem);
         emit(bc::Op::MakeArray);
+        emitU32(static_cast<std::uint32_t>(x->elems.size()));
+        return;
+    }
+    if (auto* x = dynamic_cast<const AssocArrayLit*>(&e)) {
+        for (const auto& kv : x->elems) {
+            compileExpr(*kv.first);
+            compileExpr(*kv.second);
+        }
+        emit(bc::Op::MakeAssoc);
         emitU32(static_cast<std::uint32_t>(x->elems.size()));
         return;
     }

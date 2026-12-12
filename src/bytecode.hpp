@@ -125,6 +125,9 @@ enum class Op : std::uint8_t {
     StringCount,
     Exit,
     ToStringNum,
+    MakeAssoc,
+    IndexHas,
+    IndexDel,
 };
 
 struct FunctionInfo {
