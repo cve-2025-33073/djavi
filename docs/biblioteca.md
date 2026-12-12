@@ -1,8 +1,8 @@
 # Djavi — Biblioteca embutida e imports por pasta
 
 Este guia cobre os recursos prontos do Djavi: importação de arquivos/pastas,
-arquivos, sockets TCP, exceções, threads, variáveis de ambiente, JSON remoto
-e comandos do sistema.
+arrays associativos, strings, arquivos, sockets TCP, exceções, threads,
+variáveis de ambiente, JSON remoto, MySQL e comandos do sistema.
 
 > Autor: JavaNunes Rosenberg `<javanunes@gmail.com>` — 05/12/2026 — GPLv2
 
@@ -77,7 +77,7 @@ Ao consultar um índice/chave inexistente (em array associativo ou numérico), o
 uma exceção com a mensagem:
 `Ei cara, você gerou um ArrayIndexOutOfBoundsException, aprenda mexer em arrays!`
 
-## 2. Strings e utilitários
+## 3. Strings e utilitários
 
 ```d
 string nome = "Vladimir Putin";
@@ -99,7 +99,7 @@ exit(0); // encerra o programa
 - `.toUpper` / `.toLower`: retornam a string em maiúsculas/minúsculas.
 - `exit(codigo)`: termina o processo imediatamente com o código informado.
 
-## 2. Arquivos
+## 4. Arquivos
 
 `File` é um objeto embutido. Nenhum `import` é necessário.
 
@@ -187,7 +187,7 @@ if (exists("nomes.txt")) {
 remove("nomes.txt");
 ```
 
-## 3. Sockets TCP
+## 5. Sockets TCP
 
 `TcpSocket` é embutido e não precisa de `import`. Ele funciona em Linux e
 Windows (o build do Windows usa `ws2_32`).
@@ -232,7 +232,7 @@ a conexão após cada mensagem, use `receiveLine()` ou combine com
 `sendLine()`. Sempre feche o socket e trate falhas de rede com
 `try`/`catch`.
 
-## 4. Exceções: `try` / `catch` / `finally`
+## 6. Exceções: `try` / `catch` / `finally`
 
 Use `try` para executar código que pode falhar, `catch (Exception e)` para
 tratar o erro, `throw new Exception("mensagem")` para lançar uma exceção e
@@ -290,7 +290,7 @@ O Djavi transforma em exceção os erros de execução, incluindo:
 Se ninguém capturar, a VM mostra `Erro em tempo de execucao: ...` e termina
 com código 1, depois de executar os `finally` pendentes.
 
-## 5. Threads (concorrência simples)
+## 7. Threads (concorrência simples)
 
 ```d
 void espera() {
@@ -315,7 +315,7 @@ void main() {
 - Globais são compartilhadas entre threads, sem sincronização automática;
   argumentos por referência (`global`) não são suportados em `start`.
 
-## 6. Variáveis de ambiente
+## 8. Variáveis de ambiente
 
 ```d
 string rota = environment.get("HOME");
@@ -338,7 +338,7 @@ writeln(environment.get("DJAVI_DEBUG"));
 environment.remove("DJAVI_DEBUG");
 ```
 
-## 7. JSON remoto e comandos do sistema
+## 9. JSON remoto e comandos do sistema
 
 O tipo `json` guarda documentos JSON como texto e aceita as mesmas operações
 de `string`. Para buscar JSON em um servidor, use `getJson(url, caminho)`:
@@ -369,7 +369,7 @@ comando não existir, devolve `""` sem imprimir mensagens de erro:
 writeln("[", system("comando_inexistente"), "]"); // []
 ```
 
-## 8. Baixo nível (subconjunto seguro)
+## 10. Baixo nível (subconjunto seguro)
 
 ```d
 int foo = 51;
@@ -389,7 +389,7 @@ delete pt;           // invalida o alvo
   `lib:::simbolo(args...)` (convenção C simples, até 4 args inteiros/ponteiro,
   retorno inteiro). `delete lib;` libera o handle.
 
-## 9. MySQL (embutido)
+## 11. MySQL (embutido)
 
 Conexão estilo simples (parecida com PHP), usando o cliente `mysql`/`mariadb` do sistema:
 
@@ -420,7 +420,7 @@ Erros gerados:
 - SQL inválido: `Ops! Clausula para MySQL tem erro e não segue o padrão SQL, formule melhor!`
 - resultado maior que RAM+swap: `Ops! Você não tem tanta memória para suportar o resultado requerido do banco, banco gordo demais!`
 
-## 10. Limitações atuais
+## 12. Limitações atuais
 
 - `File`, `TcpSocket`, `Exception` e `MySQL` são objetos nativos embutidos, não
   classes definidas pelo usuário.

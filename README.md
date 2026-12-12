@@ -256,6 +256,24 @@ int[] numeros = [10, 20, 30];
 writeln(numeros.length); // 3
 ```
 
+### Arrays associativos (mapas)
+
+Quando um número não basta como índice, use uma chave (tipo D): `valor[chave]`.
+
+```d
+string[string] telefones = ["Bozo": "236-0873", "SAMU": "192", "Policia": "190"];
+writeln(telefones["Policia"]); // 190
+writeln(telefones["Bozo"]);    // 236-0873
+
+telefones["Bombeiros"] = "193";     // insere/atualiza
+writeln("SAMU" in telefones);       // true (a chave existe?)
+telefones.remove("SAMU");           // remove
+writeln(telefones.length);          // quantos itens
+```
+
+Se você pedir uma chave/índice que não existe, o Djavi avisa com uma exceção:
+`Ei cara, você gerou um ArrayIndexOutOfBoundsException, aprenda mexer em arrays!`
+
 ### Variáveis
 
 ```d
@@ -526,54 +544,39 @@ remove("nomes.txt");
 
 ### Sockets TCP: `TcpSocket`
 
-Sockets também são embutidos. Para enviar dados a um servidor:
+`TcpSocket` é um objeto embutido. `new TcpSocket(host, porta)` apenas
+configura o destino; a conexão acontece em `connect()` ou no primeiro
+`send()`/`receive()`.
+
+### MySQL (banco de dados, embutido)
+
+Conexão direta com MySQL, no estilo simples do PHP (usa o cliente `mysql`/`mariadb` do sistema):
 
 ```d
-auto sock = new TcpSocket("exemplo.com", 6663);
-sock.connect();
-sock.send("Olá mundo");
-sock.close();
-```
+auto handler = mysql_connect("javanunes.com", 3306, "root", "1234", "Automoveis");
 
-Para receber uma conexão, use host vazio. `receive()` espera a conexão, lê
-até o outro lado fechar e devolve o texto recebido:
+// monta e executa a consulta
+string sql = "SELECT modelo FROM Carros WHERE dono='Bill Gates'";
+handler.query(sql);
 
-```d
-auto sock = new TcpSocket("", 6663);
-string recebido = sock.receive();
-writeln(recebido);
-sock.close();
-```
-
-Métodos: `connect`, `send`, `sendLine`, `receive`, `receiveLine`, `close`.
-Campos úteis: `host`, `port`, `connected` e `closed`. Veja
-[`docs/biblioteca.md`](docs/biblioteca.md) para o guia completo.
-
-### Tratamento de erros: `try` / `catch` / `finally`
-
-Erros de execução, arquivos, sockets, divisão por zero e falta de memória
-podem ser tratados com `try`/`catch`. Use `throw` para lançar uma exceção e
-`finally` para executar código de limpeza em qualquer saída do bloco:
-
-```d
-try {
-    if (arquivoInvalido)
-        throw new Exception("arquivo invalido");
-    writeln("trabalhando");
-} catch (Exception e) {
-    writeln("Erro: ", e.message);
-} finally {
-    sock.close();
-    writeln("limpeza concluida");
+// uma linha: pega os campos como array associativo (nome do campo = chave)
+if (handler.lines() > 0) {
+    string[string] row = handler.mysql_fetch_array();
+    writeln(row["modelo"]);
 }
+
+// várias linhas? percorre com ready()
+handler.query("SELECT modelo FROM Carros WHERE dono='Bill Gates'");
+string[string] row;
+while (handler.ready()) {
+    row = handler.mysql_fetch_array();
+    writeln(row["modelo"]);
+}
+
+handler.close(); // fecha a conexão e limpa a memória
 ```
 
-O texto do erro fica em `e.message` (ou em `writeln(e)`). `finally` executa
-também quando o bloco termina com `return`, `break`, `continue` ou com uma
-exceção não capturada. Se o `finally` lançar outra exceção, ela substitui a
-anterior. Se a exceção não for capturada, o programa mostra a mensagem e
-termina com código diferente de zero. Apenas um `catch` por `try` e a classe
-embutida `Exception` são suportados.
+Métodos do handler: `query(sql)`, `lines()` (linhas afetadas/retornadas, `-9` em erro), `ready()`, `mysql_fetch_array()`, `close()`. Chame `query()` antes dos outros (só `close()` pode vir antes). SQL com erro lança: `Ops! Clausula para MySQL tem erro e não segue o padrão SQL, formule melhor!`. Sem memória para o resultado: `Ops! Você não tem tanta memória para suportar o resultado requerido do banco, banco gordo demais!`.
 
 ### Threads (concorrência simples)
 
@@ -694,12 +697,12 @@ não existem, por exemplo:
 - ponteiros/FFI/`hardware` apenas em subconjunto seguro (sem BIOS real;
   FFI C simples, até 4 args).
 
-`File`, `TcpSocket` e `Exception` são objetos embutidos implementados na VM,
-não classes genéricas da linguagem. O `import` já carrega arquivos `.dj` e
-pastas inteiras, mas as construções acima precisam ser implementadas no
-parser, no bytecode e na VM antes de poderem ser importadas. Elas serão
-adicionadas em fases, mantendo a filosofia: código-fonte simples,
-executáveis autocontidos quando desejado e portabilidade.
+`File`, `TcpSocket`, `Exception` e `MySQL` são objetos embutidos implementados
+na VM, não classes genéricas da linguagem. O `import` já carrega arquivos
+`.dj` e pastas inteiras, mas as construções acima precisam ser implementadas
+no parser, no bytecode e na VM antes de poderem ser importadas. Elas serão
+adicionadas em fases, mantendo a filosofia: código-fonte simples, executáveis
+autocontidos quando desejado e portabilidade.
 
 ## Licença
 
