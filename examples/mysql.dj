@@ -1,0 +1,11 @@
+void main(){
+  auto handler = mysql_connect("localhost", 3306, "bozolino", "1234", "frutas");
+  string sql = "select nome FROM frutas";
+  handler.query(sql);
+  string[string] frutas;
+  while (handler.ready()) {
+    frutas = handler.mysql_fetch_array();
+    writeln(frutas["nome"]);
+  }
+  handler.close();
+}
