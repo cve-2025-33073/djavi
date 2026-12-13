@@ -2,7 +2,12 @@
 
 **Djavi** é uma linguagem de programação e um compilador livres (GPLv2),
 inspirados na linguagem D, com sintaxe parecida com Java e C++ — mas mais
-simples e segura.
+simples e segura, capaz de criar executáveis para sistemas operacionais Unix Like como Linux e ao mesmo
+tempo servir como servidor web de aplicações próprias, tudo usando apenas um único executável sem complicações
+típicas e horrorosas que outras linguagens de gente maluca amam.
+Se nós gostássemos de dificuldade, iríamos catar e quebrar pedra e não criar software.
+Djavi, uma linguagem que em poucas horas qualquer um consegue usar.
+
 
 > Autor: **JavaNunes Rosenberg** — <javanunes@gmail.com>
 > Data de criação: **05/12/2026**
