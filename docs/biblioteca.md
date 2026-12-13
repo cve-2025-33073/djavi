@@ -2,7 +2,8 @@
 
 Este guia cobre os recursos prontos do Djavi: importação de arquivos/pastas,
 arrays associativos, strings, arquivos, sockets TCP, exceções, threads,
-variáveis de ambiente, JSON remoto, MySQL e comandos do sistema.
+variáveis de ambiente, JSON remoto, MySQL, comandos do sistema e o modo web
+(`djavi --web`).
 
 > Autor: JavaNunes Rosenberg `<javanunes@gmail.com>` — 05/12/2026 — GPLv2
 
@@ -130,6 +131,16 @@ writeln(claro); // No meu banco tem 5 bilhoes de dolares
 O `ubyte[]` devolvido por `encrypt` já inclui o IV; guarde-o inteiro. A chave é
 adaptada para 16 bytes (repetida/truncada). Chave errada ou dados corrompidos
 fazem `decrypt` lançar uma exceção.
+
+### Hash MD5
+
+`md5(valor)` devolve o hash MD5 do texto em 32 caracteres hexadecimais
+minúsculos, igual a `md5()` do PHP. Não precisa do modo web:
+
+```d
+writeln(md5("abc")); // 900150983cd24fb0d6963f7d28e17f72
+writeln(md5(""));    // d41d8cd98f00b204e9800998ecf8427e
+```
 
 ## 4. Arquivos
 
@@ -452,7 +463,72 @@ Erros gerados:
 - SQL inválido: `Ops! Clausula para MySQL tem erro e não segue o padrão SQL, formule melhor!`
 - resultado maior que RAM+swap: `Ops! Você não tem tanta memória para suportar o resultado requerido do banco, banco gordo demais!`
 
-## 12. Limitações atuais
+## 12. Modo web (`djavi --web <porta>`)
+
+O compilador `djavi` também funciona como servidor HTTP para aplicações web
+simples, no estilo do PHP:
+
+```sh
+djavi --web 8080
+```
+
+Ele lista o diretório onde foi iniciado e, se existir `index.dj`, executa esse
+programa na VM a cada requisição. Só o que `write`/`writeln` imprime chega ao
+navegador. Arquivos `.dj` nunca são servidos como texto (um pedido executa o
+programa) e `.djbc` é bloqueado; demais arquivos são servidos normalmente.
+
+Se existir um arquivo `.djavi`, a primeira linha dele é usada como informação
+de versão (cabeçalho `Server`); caso contrário, usa-se a versão real do Djavi.
+Cada acesso é registrado no terminal:
+
+```text
+[200.168.17.200]: [13/12/2026 09:04:44] , "GET / HTTP/1.1" 200
+```
+
+### `webGet(campo)`
+
+Devolve o valor de um campo enviado por GET (query string) ou POST
+(formulário). Campo ausente devolve `""`.
+
+```d
+// http://servidor/index.dj?nome=carlos
+void main(){
+   writeln(webGet("nome")); // carlos
+}
+```
+
+### `setCookie(nome, valor, prazoSegundos)` e `getCookie(nome)`
+
+`setCookie` envia um cookie ao navegador com validade em segundos (como
+`setcookie` do PHP). `getCookie` lê um cookie já enviado pelo cliente:
+
+```d
+void main(){
+   setCookie("sessao", md5("segredo"), 3600);
+   writeln("sessao atual: ", getCookie("sessao"));
+}
+```
+
+### `webGetFile(campo)`
+
+Devolve um `ubyte[]` com o conteúdo binário de um arquivo enviado via
+`multipart/form-data`, indexado pelo `name` do `<input type="file">`:
+
+```d
+void main(){
+   ubyte[] dados = webGetFile("arquivo");
+   writeln("Recebi ", dados.length, " bytes.");
+}
+```
+
+### Limitações do modo web
+
+- `readln()` lança `Ops! Para a entrada no modo web apenas use funções que recebam GET e POST!`.
+- Cada requisição recompila e roda o `.dj` em uma VM limpa (sem estado entre
+  requisições), por isso o modo web é para protótipos e APIs simples.
+- Erros de compilação/exceções viram HTTP 500 sem exibir o código-fonte `.dj`.
+
+## 13. Limitações atuais
 
 - `File`, `TcpSocket`, `Exception` e `MySQL` são objetos nativos embutidos, não
   classes definidas pelo usuário.

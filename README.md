@@ -38,6 +38,10 @@ sintaxe e gera **bytecode Djavi**. Depois ele copia uma das máquinas virtuais
 embutidas no próprio compilador e anexa o bytecode, formando o executável
 final. Sem `--static`, usa a VM dinâmica; com `--static`, usa a VM estática.
 
+Com `djavi --web <porta>`, o compilador também pode servir o diretório atual
+como uma aplicação web, executando `index.dj` (ou outro `.dj` pedido) na VM a
+cada requisição, sem nunca expor o código-fonte.
+
 O Djavi **não chama `g++`, `clang++`, `dmd` nem nenhum outro compilador**
 para produzir o programa do usuário. Também não gera C++ intermediário. A
 única ferramenta necessária para usar o compilador já pronto é o próprio
@@ -126,6 +130,7 @@ djavi --static arquivo.dj -o meuprograma
 | `--run` | Compila e executa em seguida. |
 | `--keep` | Mantém uma cópia do bytecode em `<saída>.djbc`. |
 | `--emit-bc` | Apenas gera o bytecode Djavi (não monta executável). |
+| `--web <porta>` | Vira um servidor web HTTP na porta indicada, executando `index.dj` e listando o diretório atual (veja a seção "Modo web"). |
 | `-h`, `--help` | Mostra a ajuda. |
 | `--version` | Mostra a versão. |
 
@@ -563,6 +568,17 @@ truncada) para caber no AES-128. Se a chave estiver errada ou os dados
 estiverem corrompidos, `decrypt` lança uma exceção. Tudo é implementado dentro
 da VM, sem depender de bibliotecas externas de criptografia.
 
+### Hash MD5: `md5`
+
+`md5(valor)` devolve o hash MD5 do texto como 32 caracteres hexadecimais
+minúsculos, exatamente como `md5()` do PHP. Funciona em qualquer programa,
+não só no modo web:
+
+```d
+writeln(md5("abc")); // 900150983cd24fb0d6963f7d28e17f72
+writeln(md5(""));    // d41d8cd98f00b204e9800998ecf8427e
+```
+
 ### JSON remoto: `getJson`
 
 `getJson(url, caminho)` busca um documento JSON via HTTP/HTTPS e devolve o
@@ -657,7 +673,129 @@ writeln("Resposta: {$resposta}");
 
 
 
-### MySQL (banco de dados, embutido)
+### Modo web (`--web <porta>`)
+
+Além de gerar executáveis autocontidos, o **próprio compilador `djavi`** pode
+virar um servidor de aplicações web, no estilo `python3 -m http.server` mas
+executando Djavi:
+
+```sh
+djavi --web 8080
+```
+
+O servidor usa HTTP, lista o conteúdo do diretório onde foi iniciado e, quando
+existe um `index.dj`, executa esse arquivo na máquina virtual a cada
+requisição. Ao navegador chega **apenas o que `write`/`writeln` imprimiu**.
+Arquivos `.dj` **nunca** são exibidos como texto nem podem ser baixados: um
+pedido a um `.dj` sempre executa o programa; `.djbc` é bloqueado; os demais
+arquivos (HTML, CSS, imagens, etc.) são servidos normalmente para o navegador
+ver o conteúdo.
+
+```d
+// index.dj
+void main(){
+   string bozo = "Luiz Ricardo";
+   writeln("<html><h1>Meu nome é {$bozo} !</h1></html>");
+}
+```
+
+Pedindo `http://localhost:8080/` (com `index.dj` no diretório) o navegador
+recebe somente:
+
+```html
+<html><h1>Meu nome é Luiz Ricardo !</h1></html>
+```
+
+Informações de versão: se existir um arquivo `.djavi` no diretório, o Djavi lê
+**a primeira linha** e a envia como identificação do servidor (cabeçalho
+`Server` e página de listagem). Sem `.djavi`, é informada a versão real do
+Djavi.
+
+Cada requisição é registrada no terminal onde o servidor roda, no formato:
+
+```text
+[200.168.17.200]: [13/12/2026 09:04:44] , "GET / HTTP/1.1" 200
+```
+
+Erros de compilação, exceções e falhas de `assert` viram uma resposta HTTP
+500 amigável. A linha do código-fonte **não** aparece nessas mensagens, para
+não expor `.dj`.
+
+Métodos de teclado como `readln()` não fazem sentido no modo web: se forem
+chamados, lançam a exceção
+`Ops! Para a entrada no modo web apenas use funções que recebam GET e POST!`.
+
+#### Lendo GET e POST: `webGet`
+
+`webGet(campo)` devolve o valor de um parâmetro enviado pela URL (GET) ou por
+formulário (POST). Se o campo não existir, devolve `""`.
+
+```d
+// http://servidor/index.dj?nome=carlos
+void main(){
+   string entrou = webGet("nome");
+   writeln(entrou); // carlos
+}
+```
+
+Funciona também com POST:
+
+```html
+<form action="index.dj" method="POST">
+   <input type="hidden" id="usuario" name="nome2" value="Carlos">
+</form>
+```
+
+```d
+void main(){
+   writeln(webGet("nome2")); // Carlos
+}
+```
+
+#### Cookies: `setCookie` e `getCookie`
+
+`setCookie(nome, valor, prazoSegundos)` envia ao navegador um cookie que expira
+depois de `prazoSegundos` (semelhante a `setcookie` do PHP). `getCookie(nome)`
+lê um cookie já enviado pelo navegador e devolve seu valor (ou `""`):
+
+```d
+void main(){
+   setCookie("sessao", md5("segredo"), 3600); // vale por 1 hora
+   writeln("sessao=", getCookie("sessao"));
+}
+```
+
+#### Upload de arquivos: `webGetFile`
+
+Para ler um arquivo enviado por `multipart/form-data`, use
+`ubyte[] webGetFile(nomeDoCampo)`. Ele devolve os bytes brutos do arquivo
+(ou um array vazio se o campo não vier):
+
+```html
+<form action="index.dj" method="post" enctype="multipart/form-data">
+  <label for="arquivo">Escolha um arquivo:</label>
+  <input type="file" id="arquivo" name="arquivo" required>
+  <button type="submit">Enviar</button>
+</form>
+```
+
+```d
+void main(){
+   ubyte[] dados = webGetFile("arquivo");
+   if (dados.length > 0) {
+       writeln("Recebi ", dados.length, " bytes.");
+       // "dados" contém o conteúdo binário do arquivo, pronto para ser gravado.
+   } else {
+       writeln("Nenhum arquivo enviado.");
+   }
+}
+```
+
+O modo web é ótimo para protótipos e APIs simples: cada requisição recompila e
+roda o `index.dj` em uma VM limpa (como o PHP), então não há estado global
+compartilhado entre requisições.
+
+
 
 Conexão direta com MySQL, no estilo simples do PHP (usa o cliente `mysql`/`mariadb` do sistema):
 
@@ -764,6 +902,7 @@ Veja a pasta [`examples/`](examples/):
 - `helloworld.dj` — o primeiro programa.
 - `tour.dj` — passeio pela linguagem (group, global, nops, foreach,
   interpolação e comandos internos).
+- `web.dj` — aplicação web para ser servida com `djavi --web 8080`.
 
 ## Testes
 
@@ -773,8 +912,9 @@ make test
 
 A suíte compila, executa e compara a saída de vários programas, testa imports
 locais e por pasta, arquivos, exceções, variáveis de ambiente, sockets
-(básico), mensagens de erro, linkagem dinâmica/estática e confirma que o
-Djavi funciona mesmo sem `g++`/`clang++` disponíveis no `PATH`.
+(básico), MD5, o servidor web (`--web`), mensagens de erro, linkagem
+dinâmica/estática e confirma que o Djavi funciona mesmo sem `g++`/`clang++`
+disponíveis no `PATH`.
 
 ## Estrutura do projeto
 
@@ -787,6 +927,8 @@ src/
   bytecode.hpp    formato do bytecode e rodapé do executável
   bytegen.*       geração de bytecode
   main.cpp        interface de linha de comando
+  web.*           servidor HTTP embutido (`djavi --web <porta>`)
+  webapi.hpp      contexto de requisição compartilhado entre compilador e VM
 vm/
   vm_main.cpp     máquina virtual embutida no compilador
 examples/         programas de exemplo
@@ -794,7 +936,7 @@ tests/            casos de teste e script de testes
 docs/             documentação da linguagem
 ```
 
-## Limitações desta versão (0.8.0)
+## Limitações desta versão (0.9.0)
 
 O Djavi já é útil e gera programas reais, mas ainda é um subconjunto. Ainda
 não existem, por exemplo:

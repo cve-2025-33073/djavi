@@ -50,8 +50,8 @@ if errorlevel 1 (
 )
 popd
 
-echo [4/4] Compilando o compilador Djavi...
-g++ -std=c++17 -O2 -Wall -Wextra -Isrc src\bytegen.cpp src\lexer.cpp src\parser.cpp src\main.cpp build\vm_dynamic_blob.o build\vm_static_blob.o -o djavi.exe -static
+echo [4/4] Compilando o compilador Djavi (com o nucleo da VM para --web)...
+g++ -std=c++17 -O2 -Wall -Wextra -Isrc -DDJAVI_VM_NO_MAIN src\bytegen.cpp src\lexer.cpp src\parser.cpp src\web.cpp src\main.cpp vm\vm_main.cpp build\vm_dynamic_blob.o build\vm_static_blob.o -o djavi.exe -static -pthread -lws2_32
 if errorlevel 1 (
     echo.
     echo Falha ao compilar o Djavi. Verifique o g++ do MinGW-w64.

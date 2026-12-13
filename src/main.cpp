@@ -16,6 +16,7 @@
 #include "bytegen.hpp"
 #include "lexer.hpp"
 #include "parser.hpp"
+#include "web.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -38,7 +39,7 @@ extern const unsigned char _binary_djavi_vm_static_end[];
 
 namespace {
 
-const char* DJAVI_VERSION = "0.8.0";
+const char* DJAVI_VERSION = "0.9.0";
 
 void printUsage() {
     std::cout <<
@@ -54,12 +55,15 @@ void printUsage() {
         "  --run           executa o programa logo depois de compilar\n"
         "  --emit-bc       apenas gera o bytecode Djavi (nao monta executavel)\n"
         "  --keep          mantem uma copia do bytecode em <saida>.djbc\n"
+        "  --web <porta>   vira um servidor web HTTP na porta informada,\n"
+        "                  executando index.dj e listando o diretorio atual\n"
         "  -h, --help      mostra esta ajuda\n"
         "  --version       mostra a versao\n"
         "\n"
         "Exemplos:\n"
         "  djavi ola.dj -o ola\n"
         "  djavi ola.dj --static -o ola\n"
+        "  djavi --web 8080\n"
         "\n"
         "O Djavi NAO chama g++/clang++ para gerar o programa final. Ele embute\n"
         "a maquina virtual Djavi escolhida e anexa o bytecode ao executavel.\n";
@@ -382,6 +386,47 @@ private:
 
 } // namespace
 
+// Compila um arquivo .dj para bytecode. Usado pelo modo web (djavi --web),
+// que precisa recompilar e executar index.dj a cada requisicao. As mensagens
+// de erro NAO incluem a linha do codigo-fonte para nao expor .dj ao navegador.
+bool djavi::compileFileToBytecode(const std::string& source,
+                                  std::vector<std::uint8_t>& out,
+                                  std::string& error) {
+    out.clear();
+    error.clear();
+    if (!endsWith(source, ".dj")) {
+        error = "o arquivo \"" + source + "\" nao tem a extensao .dj";
+        return false;
+    }
+    try {
+        ModuleLoader loader(source);
+        djavi::Program program = loader.loadRoot(source);
+        if (!loader.rootHasMain) {
+            error = "nao encontrei uma funcao main() em \"" + source + "\"";
+            return false;
+        }
+        djavi::BytecodeGenerator gen(source);
+        djavi::bc::Program bcp = gen.generate(program);
+        out = djavi::bc::serialize(bcp);
+        return true;
+    } catch (const FileDjError& e) {
+        error = "Erro no arquivo \"" + e.file + "\" na linha " +
+                std::to_string(e.error.line) + ", coluna " +
+                std::to_string(e.error.col) + ":\n  " + e.error.what();
+        if (!e.error.hint.empty()) error += "\nDica: " + e.error.hint;
+        return false;
+    } catch (const djavi::DjError& e) {
+        error = "Erro no arquivo \"" + source + "\" na linha " +
+                std::to_string(e.line) + ", coluna " + std::to_string(e.col) +
+                ":\n  " + e.what();
+        if (!e.hint.empty()) error += "\nDica: " + e.hint;
+        return false;
+    } catch (const std::exception& e) {
+        error = std::string("Erro inesperado ao compilar: ") + e.what();
+        return false;
+    }
+}
+
 int main(int argc, char** argv) {
     std::string source;
     std::string output;
@@ -390,6 +435,8 @@ int main(int argc, char** argv) {
     bool runAfter = false;
     bool keepBytecode = false;
     bool emitOnly = false;
+    bool haveWeb = false;
+    int webPort = 0;
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -400,6 +447,33 @@ int main(int argc, char** argv) {
         if (a == "--version") {
             std::cout << "Djavi " << DJAVI_VERSION << "\n";
             return 0;
+        }
+        if (a == "--web" || a.rfind("--web=", 0) == 0) {
+            std::string porta;
+            if (a == "--web") {
+                if (i + 1 >= argc) {
+                    std::cerr << "Erro: a opcao --web precisa do numero da "
+                                 "porta. Exemplo: djavi --web 8080\n";
+                    return 1;
+                }
+                porta = argv[++i];
+            } else {
+                porta = a.substr(6);
+            }
+            try {
+                std::size_t used = 0;
+                webPort = std::stoi(porta, &used);
+                if (used != porta.size()) webPort = 0;
+            } catch (...) {
+                webPort = 0;
+            }
+            if (webPort <= 0 || webPort > 65535) {
+                std::cerr << "Erro: porta invalida '" << porta
+                          << "'. Use um numero entre 1 e 65535.\n";
+                return 1;
+            }
+            haveWeb = true;
+            continue;
         }
         if (a == "-o") {
             if (i + 1 >= argc) {
@@ -435,6 +509,10 @@ int main(int argc, char** argv) {
             return 1;
         }
         source = a;
+    }
+
+    if (haveWeb) {
+        return djavi::runWebServer(webPort, DJAVI_VERSION);
     }
 
     if (source.empty()) {

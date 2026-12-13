@@ -6,6 +6,7 @@
 //  .dj, o Djavi copia estes bytes e anexa o bytecode, sem chamar g++/clang++.
 // ============================================================================
 #include "bytecode.hpp"
+#include "webapi.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -63,6 +64,9 @@ using djavi::bc::Op;
 
 // Caminho absoluto do executavel atual (comando interno __me__).
 std::string g_selfPath;
+
+// Contexto da requisicao web em andamento (nulo fora do modo web).
+djavi::WebRequest* g_web = nullptr;
 
 struct Value;
 using Cell = std::shared_ptr<Value>;
@@ -2241,7 +2245,153 @@ std::vector<std::uint8_t> valueToBytes(const Value& v,
     runtimeError("'" + who + "' espera um ubyte[] (array de bytes)");
 }
 
+// ---------------------------------------------------------------------------
+//  MD5: mesma saida de md5() do PHP (32 caracteres hexadecimais minusculos).
+// ---------------------------------------------------------------------------
+std::uint32_t md5Rotl(std::uint32_t x, int c) {
+    return (x << c) | (x >> (32 - c));
+}
+
+std::string md5Hex(const std::string& input) {
+    static const std::uint32_t K[64] = {
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf,
+        0x4787c62a, 0xa8304613, 0xfd469501, 0x698098d8, 0x8b44f7af,
+        0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e,
+        0x49b40821, 0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa,
+        0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8, 0x21e1cde6,
+        0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8,
+        0x676f02d9, 0x8d2a4c8a, 0xfffa3942, 0x8771f681, 0x6d9d6122,
+        0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+        0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039,
+        0xe6db99e5, 0x1fa27cf8, 0xc4ac5665, 0xf4292244, 0x432aff97,
+        0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d,
+        0x85845dd1, 0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1,
+        0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391};
+    static const int S[64] = {7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+                              7, 12, 17, 22, 5, 9,  14, 20, 5, 9,  14, 20,
+                              5, 9,  14, 20, 5, 9,  14, 20, 4, 11, 16, 23,
+                              4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+                              6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+                              6, 10, 15, 21};
+
+    std::uint32_t a0 = 0x67452301, b0 = 0xefcdab89;
+    std::uint32_t c0 = 0x98badcfe, d0 = 0x10325476;
+
+    std::vector<unsigned char> msg(input.begin(), input.end());
+    std::uint64_t bitLen = static_cast<std::uint64_t>(msg.size()) * 8u;
+    msg.push_back(0x80);
+    while (msg.size() % 64 != 56) msg.push_back(0x00);
+    for (int i = 0; i < 8; ++i)
+        msg.push_back(static_cast<unsigned char>((bitLen >> (8 * i)) & 0xFF));
+
+    for (std::size_t off = 0; off < msg.size(); off += 64) {
+        std::uint32_t M[16];
+        for (int j = 0; j < 16; ++j)
+            M[j] = static_cast<std::uint32_t>(msg[off + j * 4]) |
+                   (static_cast<std::uint32_t>(msg[off + j * 4 + 1]) << 8) |
+                   (static_cast<std::uint32_t>(msg[off + j * 4 + 2]) << 16) |
+                   (static_cast<std::uint32_t>(msg[off + j * 4 + 3]) << 24);
+        std::uint32_t A = a0, B = b0, C = c0, D = d0;
+        for (int i = 0; i < 64; ++i) {
+            std::uint32_t F;
+            int g;
+            if (i < 16) {
+                F = (B & C) | (~B & D);
+                g = i;
+            } else if (i < 32) {
+                F = (D & B) | (~D & C);
+                g = (5 * i + 1) % 16;
+            } else if (i < 48) {
+                F = B ^ C ^ D;
+                g = (3 * i + 5) % 16;
+            } else {
+                F = C ^ (B | ~D);
+                g = (7 * i) % 16;
+            }
+            F = F + A + K[i] + M[g];
+            A = D;
+            D = C;
+            C = B;
+            B = B + md5Rotl(F, S[i]);
+        }
+        a0 += A;
+        b0 += B;
+        c0 += C;
+        d0 += D;
+    }
+
+    auto encode = [](std::uint32_t v) {
+        static const char hex[] = "0123456789abcdef";
+        std::string out(8, '0');
+        for (int i = 0; i < 4; ++i) {
+            unsigned char b = static_cast<unsigned char>((v >> (8 * i)) & 0xFF);
+            out[i * 2] = hex[(b >> 4) & 0xF];
+            out[i * 2 + 1] = hex[b & 0xF];
+        }
+        return out;
+    };
+    return encode(a0) + encode(b0) + encode(c0) + encode(d0);
+}
+
+bool inWebMode() { return g_web != nullptr && g_web->active; }
+
+void requireWeb(const std::string& who) {
+    if (!inWebMode())
+        runtimeError("'" + who + "' so funciona no modo web. Inicie o servidor "
+                     "com: djavi --web <porta>");
+}
+
 Value nativeCall(const std::string& name, const std::vector<Value>& args) {
+    if (name == "md5") {
+        checkArgs(args, 1, 1, "md5");
+        return Value::string(md5Hex(argString(args, 0, "md5")));
+    }
+    if (name == "setCookie") {
+        checkArgs(args, 3, 3, "setCookie");
+        requireWeb("setCookie");
+        std::string cookieName = argString(args, 0, "setCookie");
+        std::string cookieValue = argString(args, 1, "setCookie");
+        std::int64_t age = asInt(args[2]);
+        auto safe = [](std::string s) {
+            for (char& c : s)
+                if (c == '\r' || c == '\n' || c == ';') c = ' ';
+            return s;
+        };
+        cookieName = safe(cookieName);
+        cookieValue = safe(cookieValue);
+        std::string header = cookieName + "=" + cookieValue + "; Max-Age=" +
+                             std::to_string(age) + "; Path=/";
+        g_web->setCookies.push_back(header);
+        return Value::null();
+    }
+    if (name == "getCookie") {
+        checkArgs(args, 1, 1, "getCookie");
+        requireWeb("getCookie");
+        std::string cookieName = argString(args, 0, "getCookie");
+        auto it = g_web->cookies.find(cookieName);
+        return Value::string(it == g_web->cookies.end() ? "" : it->second);
+    }
+    if (name == "webGet") {
+        checkArgs(args, 1, 1, "webGet");
+        requireWeb("webGet");
+        std::string field = argString(args, 0, "webGet");
+        auto p = g_web->get.find(field);
+        if (p != g_web->get.end()) return Value::string(p->second);
+        auto q = g_web->post.find(field);
+        if (q != g_web->post.end()) return Value::string(q->second);
+        return Value::string("");
+    }
+    if (name == "webGetFile") {
+        checkArgs(args, 1, 1, "webGetFile");
+        requireWeb("webGetFile");
+        std::string field = argString(args, 0, "webGetFile");
+        auto it = g_web->files.find(field);
+        if (it == g_web->files.end()) {
+            auto arr = std::make_shared<Array>();
+            return Value::array(std::move(arr));
+        }
+        return bytesToArrayValue(it->second);
+    }
     if (name == "uniform") {
         checkArgs(args, 2, 2, "uniform");
         std::int64_t lo = asInt(args[0]);
@@ -3095,8 +3245,13 @@ private:
             std::vector<Value> vals(count);
             for (std::uint32_t i = 0; i < count; ++i)
                 vals[count - 1 - i] = pop();
-            for (const auto& v : vals) std::cout << toString(v);
-            if (newline) std::cout << '\n';
+            if (inWebMode()) {
+                for (const auto& v : vals) g_web->output += toString(v);
+                if (newline) g_web->output += '\n';
+            } else {
+                for (const auto& v : vals) std::cout << toString(v);
+                if (newline) std::cout << '\n';
+            }
             break;
         }
         case Op::Assert: {
@@ -3107,6 +3262,9 @@ private:
                 std::string file = fileIdx < program_->strings.size()
                                        ? program_->strings[fileIdx]
                                        : "?";
+                if (inWebMode())
+                    runtimeError("Falha de verificacao (assert) em " + file +
+                                 ":" + std::to_string(line));
                 std::cerr << "Falha de verificacao (assert) em " << file << ":"
                           << line << "\n";
                 std::abort();
@@ -3134,6 +3292,8 @@ private:
             break;
         }
         case Op::ReadLine: {
+            if (inWebMode())
+                runtimeError("Ops! Para a entrada no modo web apenas use funções que recebam GET e POST!");
             std::string line;
             if (std::getline(std::cin, line)) line += '\n';
             push(Value::string(std::move(line)));
@@ -3443,6 +3603,7 @@ private:
     }
 };
 
+#ifndef DJAVI_VM_NO_MAIN
 std::vector<std::uint8_t> readFileBytes(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return {};
@@ -3478,9 +3639,47 @@ void printVmHelp() {
                  "djavi.\n"
                  "Para criar um programa, use: djavi arquivo.dj -o programa\n";
 }
+#endif // DJAVI_VM_NO_MAIN
 
 } // namespace
 
+// Executa bytecode Djavi com um contexto web (usado pelo servidor embutido
+// no compilador, comando "djavi --web <porta>"). Tambem compilado dentro do
+// executavel djavi (-DDJAVI_VM_NO_MAIN), por isso fica fora do main abaixo.
+int djavi::runBytecodeWeb(const std::vector<std::uint8_t>& bytecode,
+                          const std::string& programName,
+                          djavi::WebRequest& req) {
+    djavi::WebRequest* prev = g_web;
+    std::string prevSelf = g_selfPath;
+    g_selfPath = programName;
+    req.active = true;
+    req.output.clear();
+    req.error.clear();
+    g_web = &req;
+
+    int rc = 0;
+    try {
+        auto program = djavi::bc::deserialize(bytecode.data(), bytecode.size());
+        VM vm;
+        std::vector<char> arg0(programName.begin(), programName.end());
+        arg0.push_back('\0');
+        char* argv[1] = {arg0.data()};
+        (void)vm.run(program, 1, argv);
+    } catch (const VmException& e) {
+        req.error = e.message;
+        rc = 1;
+    } catch (const std::exception& e) {
+        req.error = e.what();
+        rc = 1;
+    }
+
+    req.active = false;
+    g_web = prev;
+    g_selfPath = prevSelf;
+    return rc;
+}
+
+#ifndef DJAVI_VM_NO_MAIN
 int main(int argc, char** argv) {
     std::string self = selfPath(argc > 0 ? argv[0] : nullptr);
     g_selfPath = self;
@@ -3518,3 +3717,4 @@ int main(int argc, char** argv) {
         return 1;
     }
 }
+#endif // DJAVI_VM_NO_MAIN

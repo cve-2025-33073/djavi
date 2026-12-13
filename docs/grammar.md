@@ -1,6 +1,6 @@
 # Djavi — Gramática resumida
 
-Notação EBNF simplificada da versão 0.8.0.
+Notação EBNF simplificada da versão 0.9.0.
 
 ```ebnf
 Program     = { ImportDecl | AliasDecl | GroupFile | TopDecl } EOF ;

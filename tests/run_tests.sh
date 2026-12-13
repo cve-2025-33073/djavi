@@ -133,6 +133,89 @@ else
     fail=$((fail + 1))
 fi
 
+echo "== Teste do servidor web (--web) =="
+webdir="$OUT/web"
+rm -rf "$webdir"
+mkdir -p "$webdir"
+cat >"$webdir/index.dj" <<'DJDOC'
+void main(){
+    setCookie("sessao", "abc123", 60);
+    writeln("Ola web ", webGet("nome"));
+    ubyte[] dados = webGetFile("arquivo");
+    writeln("bytes ", dados.length);
+}
+DJDOC
+printf 'Servidor de teste 0.9.0\n' >"$webdir/.djavi"
+printf 'ESTATICO' >"$webdir/arquivo.txt"
+printf 'nao exponha' >"$webdir/segredo.djbc"
+webport=58291
+( cd "$webdir" && exec "$DJAVI" --web "$webport" >"$OUT/web_server.log" 2>&1 ) &
+webpid=$!
+webok=1
+sleep 0.5
+
+http_req() {
+    { exec 7<>"/dev/tcp/127.0.0.1/$webport"; } 2>/dev/null || return 1
+    printf '%s' "$1" >&7
+    cat <&7
+    exec 7>&- 7<&-
+}
+
+get_req() {
+    local request
+    printf -v request 'GET %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' "$1"
+    http_req "$request"
+}
+
+boundary="----djaviboundary"
+mpbody="$(printf -- '--%s\r\nContent-Disposition: form-data; name="nome"\r\n\r\ncarlos\r\n--%s\r\nContent-Disposition: form-data; name="arquivo"; filename="a.txt"\r\nContent-Type: text/plain\r\n\r\nDjavi\r\n--%s--\r\n' "$boundary" "$boundary" "$boundary")"
+mplen=$(printf '%s' "$mpbody" | wc -c | tr -d '[:space:]')
+
+resp_index=""
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    resp_index="$(get_req '/index.dj?nome=carlos')" && break
+    sleep 0.3
+done
+case "$resp_index" in
+    *"Ola web carlos"*) ;;
+    *) webok=0 ;;
+esac
+case "$resp_index" in
+    *"Set-Cookie: sessao=abc123"*) ;;
+    *) webok=0 ;;
+esac
+
+post_req=
+printf -v post_req 'POST /index.dj HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=%s\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' "$boundary" "$mplen" "$mpbody"
+resp_upload="$(http_req "$post_req")"
+case "$resp_upload" in
+    *"Ola web carlos"*"bytes 5"*) ;;
+    *) webok=0 ;;
+esac
+
+resp_static="$(get_req '/arquivo.txt')"
+case "$resp_static" in
+    *ESTATICO*) ;;
+    *) webok=0 ;;
+esac
+
+resp_block="$(get_req '/segredo.djbc')"
+case "$resp_block" in
+    *"403 Forbidden"*) ;;
+    *) webok=0 ;;
+esac
+
+kill "$webpid" 2>/dev/null
+wait "$webpid" 2>/dev/null
+if [ "$webok" -eq 1 ]; then
+    echo "  ok: --web executa index.dj, cookies, upload, estaticos e bloqueia .djbc"
+    pass=$((pass + 1))
+else
+    echo "  FALHOU: --web nao respondeu como esperado"
+    cat "$OUT/web_server.log" 2>/dev/null
+    fail=$((fail + 1))
+fi
+
 echo
 echo "Resultado: $pass passaram, $fail falharam."
 if [ "$fail" -ne 0 ]; then

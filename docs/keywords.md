@@ -384,6 +384,13 @@ ubyte[] cifrado = encrypt("senha12345", "texto secreto");
 string claro = decrypt("senha12345", cifrado);
 ```
 
+`md5(valor)` devolve o hash MD5 do texto como 32 caracteres hexadecimais,
+igual ao `md5()` do PHP:
+
+```d
+writeln(md5("abc")); // 900150983cd24fb0d6963f7d28e17f72
+```
+
 `system` executa um comando do sistema operacional e devolve sua saída padrão
 como texto. Se o comando não existir, devolve `""` sem imprimir erros:
 
@@ -401,6 +408,31 @@ string nome = getJson("http://servidor/json", "root.nome");
 auto idade = getJson("http://servidor/json", "root.idade");
 writeln(nome, " ", idade.status());
 ```
+
+## Modo web (`djavi --web <porta>`)
+
+O compilador pode virar um servidor HTTP que lista o diretório atual e executa
+`index.dj` (ou outro `.dj` pedido) na VM. Ao navegador só chega o que
+`write`/`writeln` imprimir; o código `.dj` nunca é servido. Funções exclusivas
+do modo web:
+
+| Função | Para que serve |
+| --- | --- |
+| `webGet(campo)` | Valor de um campo GET (URL) ou POST (formulário), ou `""`. |
+| `setCookie(nome, valor, prazoSegundos)` | Envia um cookie com validade em segundos. |
+| `getCookie(nome)` | Lê o valor de um cookie enviado pelo navegador. |
+| `webGetFile(campo)` | `ubyte[]` com o conteúdo de um arquivo enviado por upload. |
+
+```d
+void main(){
+   setCookie("sessao", md5("segredo"), 3600);
+   string nome = webGet("nome");
+   writeln("<h1>Ola {$nome}</h1>");
+}
+```
+
+`readln()` no modo web lança
+`Ops! Para a entrada no modo web apenas use funções que recebam GET e POST!`.
 
 ## Operadores
 

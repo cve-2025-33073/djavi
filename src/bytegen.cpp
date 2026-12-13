@@ -212,6 +212,26 @@ bool nativeCallName(const std::string& name, std::string& native) {
         native = "decrypt";
         return true;
     }
+    if (name == "md5") {
+        native = "md5";
+        return true;
+    }
+    if (name == "setCookie") {
+        native = "setCookie";
+        return true;
+    }
+    if (name == "getCookie") {
+        native = "getCookie";
+        return true;
+    }
+    if (name == "webGet") {
+        native = "webGet";
+        return true;
+    }
+    if (name == "webGetFile") {
+        native = "webGetFile";
+        return true;
+    }
 
     if (name == "std.file.read" || name == "file.read") {
         native = "std.file.read";

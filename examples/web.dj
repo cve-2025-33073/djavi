@@ -1,0 +1,20 @@
+// Exemplo de aplicacao web Djavi.
+// Rode no diretorio que contem este arquivo com:
+//     djavi --web 8080
+// e abra http://localhost:8080/web.dj?nome=carlos
+void main(){
+   string nome = webGet("nome");
+   if (nome == "") nome = "mundo";
+
+   setCookie("visitante", md5(nome), 3600);
+
+   writeln("<html><body>");
+   writeln("<h1>Ola, {$nome}!</h1>");
+   writeln("<p>Cookie gravado: {$nome}</p>");
+
+   ubyte[] enviado = webGetFile("arquivo");
+   if (enviado.length > 0)
+       writeln("<p>Recebi um arquivo de ", enviado.length, " bytes.</p>");
+
+   writeln("</body></html>");
+}

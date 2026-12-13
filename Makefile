@@ -20,6 +20,7 @@ VM_DYN    := build/djavi-vm
 VM_STAT   := build/djavi-vm-static
 BLOB_DYN  := build/vm_dynamic_blob.o
 BLOB_STAT := build/vm_static_blob.o
+VM_CORE   := build/vm_core.o
 
 SRC := $(wildcard src/*.cpp)
 OBJ := $(SRC:.cpp=.o)
@@ -29,8 +30,12 @@ HDR := $(wildcard src/*.hpp)
 
 all: $(TARGET)
 
-$(TARGET): $(OBJ) $(BLOB_DYN) $(BLOB_STAT)
-	$(CXX) $(CXXFLAGS) $(STATIC) -o $@ $(OBJ) $(BLOB_DYN) $(BLOB_STAT) $(LDFLAGS) -Wl,-z,noexecstack
+$(TARGET): $(OBJ) $(BLOB_DYN) $(BLOB_STAT) $(VM_CORE)
+	$(CXX) $(CXXFLAGS) $(STATIC) -pthread -o $@ $(OBJ) $(BLOB_DYN) $(BLOB_STAT) $(VM_CORE) $(LDFLAGS) -Wl,-z,noexecstack
+
+$(VM_CORE): vm/vm_main.cpp src/bytecode.hpp src/webapi.hpp
+	mkdir -p build
+	$(CXX) $(CXXFLAGS) -pthread -DDJAVI_VM_NO_MAIN -c -o $@ vm/vm_main.cpp
 
 $(VM_DYN): vm/vm_main.cpp src/bytecode.hpp
 	mkdir -p build

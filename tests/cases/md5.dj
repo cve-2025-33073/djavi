@@ -1,0 +1,6 @@
+void main(){
+   writeln(md5(""));
+   writeln(md5("abc"));
+   writeln(md5("The quick brown fox jumps over the lazy dog"));
+   writeln(md5("Djavi 0.9.0"));
+}
