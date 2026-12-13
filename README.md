@@ -241,6 +241,15 @@ if (tudoCerto) {
 Também existem os apelidos `int8/16/32/64`, `uint8/16/32/64`,
 `float32/float64`.
 
+O tipo `ubyte` representa um byte bruto (0 a 255). Aceita literais
+hexadecimais como `0xA4` e `0xFF`, inclusive em vetores `ubyte[]`:
+
+```d
+ubyte primeiro = 0xA4;
+ubyte[] bytes = [0x00, 0x7F, 0x80, 0xFF];
+writeln(bytes[3]); // 255
+```
+
 `json` é um tipo textual para guardar documentos JSON. Ele aceita os mesmos
 operadores e funções de `string` e costuma ser usado com `getJson`:
 
@@ -255,6 +264,25 @@ Vetores usam `tipo[]`:
 int[] numeros = [10, 20, 30];
 writeln(numeros.length); // 3
 ```
+
+### `alias`: outros nomes para tipos
+
+`alias Nome = Tipo;` cria outro nome para um tipo, como o `typedef` do C:
+
+```d
+alias Idade = int;
+Idade minhaIdade = 30;
+
+alias Metro = Typedef!double;
+Metro distancia = 100.0;
+
+alias Segundo = Typedef!(double, 0.0, "segundo");
+Segundo tempo = 2.5;
+```
+
+As formas `Typedef!Tipo` e `Typedef!(Tipo, valorPadrao, "nome")` do D são
+aceitas: o tipo-base é preservado e os metadados extras são ignorados. Nesta
+versão, `alias` cria nomes de tipos no escopo do módulo/group.
 
 ### Arrays associativos (mapas)
 
@@ -418,10 +446,12 @@ writeln("x = ", x, " e y = ", y);
 
 `readln()` lê uma linha da entrada padrão. Métodos e funções de texto comuns
 do D estão disponíveis: `strip`, `stripLeft`, `stripRight`, `toLower`,
-`toUpper`, `chomp`, `indexOf`, `canFind`, `replace` e `substring(inicio, fim)`
-(intervalo inclusivo). `toUpper`/`toLower` também podem ser usados como
-propriedade (`nome.toUpper`), `length` retorna o tamanho de strings/vetores e
-`count(texto, busca)` conta ocorrências.
+`toUpper`, `chomp`, `indexOf`, `lastIndexOf`, `canFind`, `replace`,
+`split(delimitador)` e `substring(inicio, fim)` (intervalo inclusivo).
+`toUpper`/`toLower` também podem ser usados como propriedade
+(`nome.toUpper`), `length` retorna o tamanho de strings/vetores e
+`count(texto, busca)` conta ocorrências. `split` devolve um `string[]`,
+preservando espaços em branco como no D e no Java.
 
 ```d
 string nome = readln().strip();
@@ -430,10 +460,28 @@ writeln("Olá, ", nome);
 string s = "caza";
 s = s.replace("caza", "casa"); // "casa"
 writeln(s.indexOf("ca"));       // 0
+writeln(s.lastIndexOf("a"));    // 3
 writeln(s.canFind("sa"));       // true
 writeln(s.substring(0, 1));     // "ca"
 writeln(count("banana", "na")); // 2
 writeln(s.length);              // 4
+
+string[] partes = "maca,banana,laranja".split(",");
+writeln(partes[1]);             // banana
+```
+
+Como no D e no Java, o espaço em branco ao redor de cada pedaço é preservado.
+Se o texto tiver `", "` como separador, use `partes[1].strip()` para remover o
+espaço extra.
+
+`lastIndexOf` procura a última ocorrência de um caractere ou de uma
+substring e devolve o índice a partir de `0`, ou `-1` quando não encontra:
+
+```d
+string ip = "255.255.255.0";
+writeln(ip.lastIndexOf('.'));        // 11
+string nome = "Lauro de Paula de Cintra";
+writeln(nome.lastIndexOf("de"));     // 15
 ```
 
 `import` aceita o estilo Java (`import java.util.*;`, `import pacote.Classe;`)
@@ -484,6 +532,36 @@ writeln("abc".toUpper);         // "ABC"
 writeln(count("banana", "na")); // 2
 exit(0);                        // encerra o programa com código 0
 ```
+
+### Números aleatórios: `uniform`
+
+`uniform(x, y)` devolve um inteiro aleatório entre `x` e `y`, inclusive,
+usando a entropia do sistema. Se `x` for maior que `y`, os limites são
+trocados automaticamente:
+
+```d
+int dado = uniform(1, 6);   // 1, 2, 3, 4, 5 ou 6
+int moeda = uniform(0, 1);  // 0 ou 1
+```
+
+### Criptografia embutida: `encrypt` e `decrypt`
+
+`encrypt(chave, texto)` cifra um texto com AES-128 e devolve o resultado como
+`ubyte[]`. `decrypt(chave, cifrado)` faz o caminho inverso e devolve o texto
+original:
+
+```d
+ubyte[] cifrado = encrypt("senha12345", "No meu banco tem 5 bilhoes de dolares");
+string claro = decrypt("senha12345", cifrado);
+writeln(claro); // No meu banco tem 5 bilhoes de dolares
+```
+
+O Djavi usa AES-128 em modo CBC com IV aleatório e padding PKCS#7. O
+`ubyte[]` devolvido por `encrypt` já inclui o IV; guarde-o inteiro para
+descriptografar. A chave textual é adaptada para 16 bytes (repetida ou
+truncada) para caber no AES-128. Se a chave estiver errada ou os dados
+estiverem corrompidos, `decrypt` lança uma exceção. Tudo é implementado dentro
+da VM, sem depender de bibliotecas externas de criptografia.
 
 ### JSON remoto: `getJson`
 
@@ -716,17 +794,22 @@ tests/            casos de teste e script de testes
 docs/             documentação da linguagem
 ```
 
-## Limitações desta versão (0.7.0)
+## Limitações desta versão (0.8.0)
 
 O Djavi já é útil e gera programas reais, mas ainda é um subconjunto. Ainda
 não existem, por exemplo:
 
 - classes e structs definidos pelo usuário;
-- templates, enums e `mixin`;
+- templates genéricos, enums e `mixin` (as formas `Typedef!` de `alias` são a
+  exceção);
 - múltiplos `catch` e classes de exceção personalizadas;
 - herança, interfaces e polimorfismo;
 - ponteiros/FFI/`hardware` apenas em subconjunto seguro (sem BIOS real;
   FFI C simples, até 4 args).
+
+O `alias` já cria nomes de tipos no escopo do módulo/group, inclusive com as
+formas `Typedef!Tipo` e `Typedef!(Tipo, valorPadrao, "nome")`; aliases de
+símbolos/funções ainda não existem.
 
 `File`, `TcpSocket`, `Exception` e `MySQL` são objetos embutidos implementados
 na VM, não classes genéricas da linguagem. O `import` já carrega arquivos

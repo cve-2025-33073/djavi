@@ -45,12 +45,14 @@ private:
     // --- tipos e declaracoes -------------------------------------------------
     static bool isTypeKeyword(const std::string& s);
     Type parseType();
+    Type parseAliasType();
     std::string parseQualifiedName();
     bool looksLikeVarDecl() const;
 
     Program parseProgramBody(bool insideGroup);
     DeclPtr parseTopDecl();
     DeclPtr parseImport();
+    DeclPtr parseAlias();
     DeclPtr parseGroup();
     FuncDecl* parseFunction(Type ret, const std::string& name, int line, int col);
     DeclPtr parseGlobalVar(Type type, const std::string& name, int line, int col);

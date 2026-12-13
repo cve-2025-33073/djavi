@@ -42,6 +42,7 @@ private:
     std::unordered_map<std::string, std::uint32_t> stringIndex_;
     std::vector<std::string> importScopes_;
     std::unordered_map<std::string, std::string> importAliases_;
+    std::unordered_map<std::string, Type> typeAliases_;
     std::string rootPrefix_;
 
     void collect(const std::vector<DeclPtr>& decls, const std::string& prefix);
@@ -49,6 +50,7 @@ private:
     void build();
     std::string resolveFunc(const std::string& prefix, const std::string& name) const;
     std::string resolveGlobal(const std::string& prefix, const std::string& name) const;
+    Type resolveType(const Type& t) const;
     std::uint32_t intern(const std::string& s);
 
     friend class FnCompiler;

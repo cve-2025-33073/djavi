@@ -30,6 +30,8 @@
 #include <chrono>
 #include <atomic>
 #include <mutex>
+#include <random>
+#include <array>
 #include <unordered_map>
 #include <cstdint>
 
@@ -1988,7 +1990,279 @@ Value foreignCall(const Value& base, const std::string& method, const std::vecto
     return Value::integer(static_cast<std::int64_t>(r));
 }
 
+// ---------------------------------------------------------------------------
+// AES-128 (CBC + PKCS#7) usado por encrypt()/decrypt().
+// Implementacao propria para manter a VM sem dependencias externas: apenas
+// libc/libstdc++/libgcc, como exige a filosofia do Djavi.
+// ---------------------------------------------------------------------------
+const std::uint8_t AES_SBOX[256] = {
+    0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
+    0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+    0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,
+    0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+    0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,
+    0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+    0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,
+    0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+    0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,
+    0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+    0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,
+    0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+    0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,
+    0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+    0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,
+    0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16};
+
+const std::uint8_t AES_INV_SBOX[256] = {
+    0x52,0x09,0x6a,0xd5,0x30,0x36,0xa5,0x38,0xbf,0x40,0xa3,0x9e,0x81,0xf3,0xd7,0xfb,
+    0x7c,0xe3,0x39,0x82,0x9b,0x2f,0xff,0x87,0x34,0x8e,0x43,0x44,0xc4,0xde,0xe9,0xcb,
+    0x54,0x7b,0x94,0x32,0xa6,0xc2,0x23,0x3d,0xee,0x4c,0x95,0x0b,0x42,0xfa,0xc3,0x4e,
+    0x08,0x2e,0xa1,0x66,0x28,0xd9,0x24,0xb2,0x76,0x5b,0xa2,0x49,0x6d,0x8b,0xd1,0x25,
+    0x72,0xf8,0xf6,0x64,0x86,0x68,0x98,0x16,0xd4,0xa4,0x5c,0xcc,0x5d,0x65,0xb6,0x92,
+    0x6c,0x70,0x48,0x50,0xfd,0xed,0xb9,0xda,0x5e,0x15,0x46,0x57,0xa7,0x8d,0x9d,0x84,
+    0x90,0xd8,0xab,0x00,0x8c,0xbc,0xd3,0x0a,0xf7,0xe4,0x58,0x05,0xb8,0xb3,0x45,0x06,
+    0xd0,0x2c,0x1e,0x8f,0xca,0x3f,0x0f,0x02,0xc1,0xaf,0xbd,0x03,0x01,0x13,0x8a,0x6b,
+    0x3a,0x91,0x11,0x41,0x4f,0x67,0xdc,0xea,0x97,0xf2,0xcf,0xce,0xf0,0xb4,0xe6,0x73,
+    0x96,0xac,0x74,0x22,0xe7,0xad,0x35,0x85,0xe2,0xf9,0x37,0xe8,0x1c,0x75,0xdf,0x6e,
+    0x47,0xf1,0x1a,0x71,0x1d,0x29,0xc5,0x89,0x6f,0xb7,0x62,0x0e,0xaa,0x18,0xbe,0x1b,
+    0xfc,0x56,0x3e,0x4b,0xc6,0xd2,0x79,0x20,0x9a,0xdb,0xc0,0xfe,0x78,0xcd,0x5a,0xf4,
+    0x1f,0xdd,0xa8,0x33,0x88,0x07,0xc7,0x31,0xb1,0x12,0x10,0x59,0x27,0x80,0xec,0x5f,
+    0x60,0x51,0x7f,0xa9,0x19,0xb5,0x4a,0x0d,0x2d,0xe5,0x7a,0x9f,0x93,0xc9,0x9c,0xef,
+    0xa0,0xe0,0x3b,0x4d,0xae,0x2a,0xf5,0xb0,0xc8,0xeb,0xbb,0x3c,0x83,0x53,0x99,0x61,
+    0x17,0x2b,0x04,0x7e,0xba,0x77,0xd6,0x26,0xe1,0x69,0x14,0x63,0x55,0x21,0x0c,0x7d};
+
+std::uint8_t aesXtime(std::uint8_t x) {
+    return static_cast<std::uint8_t>((x << 1) ^ ((x & 0x80) ? 0x1b : 0x00));
+}
+
+std::uint8_t aesMul(std::uint8_t a, std::uint8_t b) {
+    std::uint8_t r = 0;
+    while (b) {
+        if (b & 1) r ^= a;
+        a = aesXtime(a);
+        b >>= 1;
+    }
+    return r;
+}
+
+void aesExpandKey(const std::uint8_t key[16], std::uint8_t rk[176]) {
+    static const std::uint8_t rcon[11] = {0x00, 0x01, 0x02, 0x04, 0x08,
+                                          0x10, 0x20, 0x40, 0x80, 0x1b, 0x36};
+    std::memcpy(rk, key, 16);
+    for (int i = 4; i < 44; ++i) {
+        std::uint8_t t[4];
+        std::memcpy(t, rk + (i - 1) * 4, 4);
+        if (i % 4 == 0) {
+            std::uint8_t first = t[0];
+            t[0] = AES_SBOX[t[1]] ^ rcon[i / 4];
+            t[1] = AES_SBOX[t[2]];
+            t[2] = AES_SBOX[t[3]];
+            t[3] = AES_SBOX[first];
+        }
+        for (int j = 0; j < 4; ++j)
+            rk[i * 4 + j] = rk[(i - 4) * 4 + j] ^ t[j];
+    }
+}
+
+void aesAddRoundKey(std::uint8_t* s, const std::uint8_t* rk) {
+    for (int i = 0; i < 16; ++i) s[i] ^= rk[i];
+}
+
+void aesSubBytes(std::uint8_t* s) {
+    for (int i = 0; i < 16; ++i) s[i] = AES_SBOX[s[i]];
+}
+
+void aesInvSubBytes(std::uint8_t* s) {
+    for (int i = 0; i < 16; ++i) s[i] = AES_INV_SBOX[s[i]];
+}
+
+void aesShiftRows(std::uint8_t* s) {
+    std::uint8_t t[16];
+    for (int c = 0; c < 4; ++c)
+        for (int r = 0; r < 4; ++r)
+            t[4 * c + r] = s[4 * ((c + r) & 3) + r];
+    std::memcpy(s, t, 16);
+}
+
+void aesInvShiftRows(std::uint8_t* s) {
+    std::uint8_t t[16];
+    for (int c = 0; c < 4; ++c)
+        for (int r = 0; r < 4; ++r)
+            t[4 * ((c + r) & 3) + r] = s[4 * c + r];
+    std::memcpy(s, t, 16);
+}
+
+void aesMixColumns(std::uint8_t* s) {
+    for (int c = 0; c < 4; ++c) {
+        std::uint8_t* col = s + 4 * c;
+        std::uint8_t a0 = col[0], a1 = col[1], a2 = col[2], a3 = col[3];
+        col[0] = aesXtime(a0) ^ aesXtime(a1) ^ a1 ^ a2 ^ a3;
+        col[1] = a0 ^ aesXtime(a1) ^ aesXtime(a2) ^ a2 ^ a3;
+        col[2] = a0 ^ a1 ^ aesXtime(a2) ^ aesXtime(a3) ^ a3;
+        col[3] = aesXtime(a0) ^ a0 ^ a1 ^ a2 ^ aesXtime(a3);
+    }
+}
+
+void aesInvMixColumns(std::uint8_t* s) {
+    for (int c = 0; c < 4; ++c) {
+        std::uint8_t* col = s + 4 * c;
+        std::uint8_t a0 = col[0], a1 = col[1], a2 = col[2], a3 = col[3];
+        col[0] = aesMul(a0, 14) ^ aesMul(a1, 11) ^ aesMul(a2, 13) ^ aesMul(a3, 9);
+        col[1] = aesMul(a0, 9) ^ aesMul(a1, 14) ^ aesMul(a2, 11) ^ aesMul(a3, 13);
+        col[2] = aesMul(a0, 13) ^ aesMul(a1, 9) ^ aesMul(a2, 14) ^ aesMul(a3, 11);
+        col[3] = aesMul(a0, 11) ^ aesMul(a1, 13) ^ aesMul(a2, 9) ^ aesMul(a3, 14);
+    }
+}
+
+void aesEncryptBlock(const std::uint8_t rk[176], const std::uint8_t in[16],
+                     std::uint8_t out[16]) {
+    std::uint8_t s[16];
+    std::memcpy(s, in, 16);
+    aesAddRoundKey(s, rk);
+    for (int round = 1; round <= 9; ++round) {
+        aesSubBytes(s);
+        aesShiftRows(s);
+        aesMixColumns(s);
+        aesAddRoundKey(s, rk + round * 16);
+    }
+    aesSubBytes(s);
+    aesShiftRows(s);
+    aesAddRoundKey(s, rk + 160);
+    std::memcpy(out, s, 16);
+}
+
+void aesDecryptBlock(const std::uint8_t rk[176], const std::uint8_t in[16],
+                     std::uint8_t out[16]) {
+    std::uint8_t s[16];
+    std::memcpy(s, in, 16);
+    aesAddRoundKey(s, rk + 160);
+    for (int round = 9; round >= 1; --round) {
+        aesInvShiftRows(s);
+        aesInvSubBytes(s);
+        aesAddRoundKey(s, rk + round * 16);
+        aesInvMixColumns(s);
+    }
+    aesInvShiftRows(s);
+    aesInvSubBytes(s);
+    aesAddRoundKey(s, rk);
+    std::memcpy(out, s, 16);
+}
+
+std::array<std::uint8_t, 16> aesKeyFromString(const std::string& key) {
+    std::array<std::uint8_t, 16> out{};
+    if (key.empty()) return out;
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = static_cast<std::uint8_t>(key[i % key.size()]);
+    return out;
+}
+
+std::vector<std::uint8_t> aesEncryptText(const std::string& key,
+                                         const std::string& text) {
+    std::array<std::uint8_t, 16> k = aesKeyFromString(key);
+    std::uint8_t rk[176];
+    aesExpandKey(k.data(), rk);
+
+    std::vector<std::uint8_t> out(16);
+    std::random_device rd;
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = static_cast<std::uint8_t>(rd() & 0xFF);
+
+    std::vector<std::uint8_t> data(text.begin(), text.end());
+    std::size_t pad = 16 - (data.size() % 16);
+    data.insert(data.end(), pad, static_cast<std::uint8_t>(pad));
+
+    std::uint8_t prev[16];
+    std::memcpy(prev, out.data(), 16);
+    for (std::size_t off = 0; off < data.size(); off += 16) {
+        std::uint8_t block[16];
+        for (std::size_t i = 0; i < 16; ++i)
+            block[i] = data[off + i] ^ prev[i];
+        std::uint8_t enc[16];
+        aesEncryptBlock(rk, block, enc);
+        out.insert(out.end(), enc, enc + 16);
+        std::memcpy(prev, enc, 16);
+    }
+    return out;
+}
+
+std::string aesDecryptText(const std::string& key,
+                           const std::vector<std::uint8_t>& in) {
+    if (in.size() < 32 || (in.size() % 16) != 0)
+        runtimeError("dados criptografados invalidos: use o ubyte[] retornado "
+                     "por encrypt()");
+    std::array<std::uint8_t, 16> k = aesKeyFromString(key);
+    std::uint8_t rk[176];
+    aesExpandKey(k.data(), rk);
+
+    std::uint8_t prev[16];
+    std::memcpy(prev, in.data(), 16);
+    std::vector<std::uint8_t> out;
+    out.reserve(in.size() - 16);
+    for (std::size_t off = 16; off < in.size(); off += 16) {
+        std::uint8_t dec[16];
+        aesDecryptBlock(rk, in.data() + off, dec);
+        for (std::size_t i = 0; i < 16; ++i)
+            out.push_back(static_cast<std::uint8_t>(dec[i] ^ prev[i]));
+        std::memcpy(prev, in.data() + off, 16);
+    }
+
+    std::uint8_t pad = out.empty() ? 0 : out.back();
+    if (pad == 0 || pad > 16 || pad > out.size())
+        runtimeError("chave incorreta ou texto criptografado corrompido");
+    for (std::size_t i = out.size() - pad; i < out.size(); ++i)
+        if (out[i] != pad)
+            runtimeError("chave incorreta ou texto criptografado corrompido");
+    out.resize(out.size() - pad);
+    return std::string(out.begin(), out.end());
+}
+
+Value bytesToArrayValue(const std::vector<std::uint8_t>& bytes) {
+    auto arr = std::make_shared<Array>();
+    arr->items.reserve(bytes.size());
+    for (std::uint8_t b : bytes)
+        arr->items.push_back(makeCell(Value::integer(static_cast<std::int64_t>(b))));
+    return Value::array(std::move(arr));
+}
+
+std::vector<std::uint8_t> valueToBytes(const Value& v,
+                                       const std::string& who) {
+    const Value& r = deref(v);
+    std::vector<std::uint8_t> out;
+    if (r.kind == Value::Kind::Array && r.arr) {
+        out.reserve(r.arr->items.size());
+        for (const auto& item : r.arr->items)
+            out.push_back(static_cast<std::uint8_t>(asInt(*item) & 0xFF));
+        return out;
+    }
+    if (r.kind == Value::Kind::String) {
+        out.assign(r.s.begin(), r.s.end());
+        return out;
+    }
+    runtimeError("'" + who + "' espera um ubyte[] (array de bytes)");
+}
+
 Value nativeCall(const std::string& name, const std::vector<Value>& args) {
+    if (name == "uniform") {
+        checkArgs(args, 2, 2, "uniform");
+        std::int64_t lo = asInt(args[0]);
+        std::int64_t hi = asInt(args[1]);
+        if (lo > hi) std::swap(lo, hi);
+        static thread_local std::mt19937_64 rng(std::random_device{}());
+        std::uniform_int_distribution<std::int64_t> dist(lo, hi);
+        return Value::integer(dist(rng));
+    }
+    if (name == "encrypt") {
+        checkArgs(args, 2, 2, "encrypt");
+        std::string key = argString(args, 0, "encrypt");
+        std::string text = argString(args, 1, "encrypt");
+        return bytesToArrayValue(aesEncryptText(key, text));
+    }
+    if (name == "decrypt") {
+        checkArgs(args, 2, 2, "decrypt");
+        std::string key = argString(args, 0, "decrypt");
+        std::vector<std::uint8_t> data = valueToBytes(args[1], "decrypt");
+        return Value::string(aesDecryptText(key, data));
+    }
     if (name == "mysql_connect") {
         return mysqlConnect(args);
     }
@@ -2913,6 +3187,44 @@ private:
             std::string hs = toString(hay);
             std::string ns = toString(needle);
             push(Value::boolean(hs.find(ns) != std::string::npos));
+            break;
+        }
+        case Op::StringLastIndexOf: {
+            Value needle = pop();
+            Value hay = pop();
+            std::string hs = toString(hay);
+            std::string ns = toString(needle);
+            std::string::size_type pos = hs.rfind(ns);
+            if (pos == std::string::npos)
+                push(Value::integer(-1));
+            else
+                push(Value::integer(static_cast<std::int64_t>(pos)));
+            break;
+        }
+        case Op::StringSplit: {
+            Value delim = pop();
+            Value base = pop();
+            std::string text = toString(base);
+            std::string sep = toString(delim);
+            auto arr = std::make_shared<Array>();
+            if (sep.empty()) {
+                if (!text.empty())
+                    arr->items.push_back(makeCell(Value::string(text)));
+            } else {
+                std::size_t start = 0;
+                while (true) {
+                    std::size_t pos = text.find(sep, start);
+                    if (pos == std::string::npos) {
+                        arr->items.push_back(makeCell(
+                            Value::string(text.substr(start))));
+                        break;
+                    }
+                    arr->items.push_back(makeCell(
+                        Value::string(text.substr(start, pos - start))));
+                    start = pos + sep.size();
+                }
+            }
+            push(Value::array(std::move(arr)));
             break;
         }
         case Op::StringReplace: {

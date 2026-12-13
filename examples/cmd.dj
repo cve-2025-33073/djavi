@@ -1,3 +1,4 @@
+import std.stdio;
 string prom = "C:\\Windows\\System32\\>";
 
 void apresenta(){
@@ -31,6 +32,7 @@ void dir(string path){
   writeln("");
 }
 
+
 string getCaminhoFileLog(){
    string path = environment.get("HOME");
    path = path ~ "/.historico_escolar2.log";
@@ -57,23 +59,25 @@ int interpreta(string comando){
      interno = true;
      seguro = false;
    }    
-
    if(comando == "exit"){
      return 0;
    }
    if(comando == "c:"){
      prom = "C:\\Windows\\>";
      seguro = false;
+     interno = true;
    }
 
    if(comando == "d:"){
      prom = "D:\\>";
      seguro = false;
+     interno = true;
    }
 
    if(comando == "e:"){
      prom = "E:\\>";
      seguro = false;
+     interno = true;
    }
    if(comando == "uname"){
      seguro = false;

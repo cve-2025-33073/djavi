@@ -116,6 +116,33 @@ Type Parser::parseType() {
     return t;
 }
 
+// Tipo do lado direito de um "alias". Aceita a forma direta (int, double,
+// ubyte[]) e as formas de Typedef usadas em D:
+//   alias Metro = Typedef!double;
+//   alias Segundo = Typedef!(double, 0.0, "segundo");
+// Os metadados do Typedef (valor padrao e nome) sao aceitos e ignorados.
+Type Parser::parseAliasType() {
+    if (check("Typedef")) {
+        advance();
+        expect("!", "depois de 'Typedef' eu esperava '!'",
+               "Exemplo: alias Metro = Typedef!double;");
+        if (match("(")) {
+            Type t = parseAliasType();
+            while (match(",")) parseExpression();
+            expect(")",
+                   "esperava ')' para fechar Typedef!(...)");
+            while (check("[") && peekAt(1).is("]")) {
+                advance();
+                advance();
+                ++t.arrayDepth;
+            }
+            return t;
+        }
+        return parseAliasType();
+    }
+    return parseType();
+}
+
 std::string Parser::parseQualifiedName() {
     std::string n = expectIdent("eu esperava um nome depois de 'group'");
     while (match(".")) {
@@ -219,6 +246,7 @@ Program Parser::parseProgram() {
 
 DeclPtr Parser::parseTopDecl() {
     if (check("import")) return parseImport();
+    if (check("alias")) return parseAlias();
 
     if (check("group") || check("module"))
         fail("um group dentro de outro grupo deve usar chaves: group nome { ... }");
@@ -284,6 +312,19 @@ DeclPtr Parser::parseImport() {
 
     expect(";", "esperava ';' no final do import '" + imp->path + "'");
     return imp;
+}
+
+DeclPtr Parser::parseAlias() {
+    auto a = std::make_unique<AliasDecl>();
+    a->line = cur().line;
+    a->col = cur().col;
+    expect("alias", "erro interno: esperava 'alias'");
+    a->name = expectIdent("esperava o nome do alias depois de 'alias'");
+    expect("=", "esperava '=' depois do nome do alias '" + a->name + "'",
+           "Exemplo: alias Idade = int;");
+    a->type = parseAliasType();
+    expect(";", "esperava ';' depois do alias '" + a->name + "'");
+    return a;
 }
 
 FuncDecl* Parser::parseFunction(Type ret, const std::string& name, int line,

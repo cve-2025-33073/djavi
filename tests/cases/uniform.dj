@@ -1,0 +1,19 @@
+int main() {
+    writeln(uniform(1, 1));
+    writeln(uniform(5, 5));
+
+    bool dentro = true;
+    bool variou = false;
+    int primeiro = uniform(1, 3);
+    for (int i = 0; i < 200; i++) {
+        int v = uniform(1, 3);
+        if (v < 1 || v > 3) dentro = false;
+        if (v != primeiro) variou = true;
+    }
+    writeln(dentro);
+    writeln(variou);
+
+    int invertido = uniform(7, 5);
+    writeln(invertido >= 5 && invertido <= 7);
+    return 0;
+}

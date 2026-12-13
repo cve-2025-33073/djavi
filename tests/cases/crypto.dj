@@ -1,0 +1,21 @@
+int main() {
+    string texto = "No meu banco tem 5 bilhoes de dolares";
+    ubyte[] cifrado = encrypt("senha12345", texto);
+
+    writeln(cifrado.length > 0);
+    writeln(cifrado.length % 16);
+
+    string claro = decrypt("senha12345", cifrado);
+    writeln(claro);
+    writeln(claro == texto);
+
+    ubyte[] outro = encrypt("outraChave!", texto);
+    writeln(decrypt("outraChave!", outro) == texto);
+
+    ubyte[] aberto = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+                      0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+                      0x14, 0x74, 0x45, 0x58, 0xc9, 0xf7, 0x46, 0x80,
+                      0x71, 0x24, 0x97, 0x99, 0x79, 0xbc, 0x23, 0x71];
+    writeln(decrypt("senha12345", aberto));
+    return 0;
+}

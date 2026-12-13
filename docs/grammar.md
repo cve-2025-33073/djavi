@@ -1,12 +1,16 @@
 # Djavi — Gramática resumida
 
-Notação EBNF simplificada da versão 0.7.0.
+Notação EBNF simplificada da versão 0.8.0.
 
 ```ebnf
-Program     = { ImportDecl | GroupFile | TopDecl } EOF ;
+Program     = { ImportDecl | AliasDecl | GroupFile | TopDecl } EOF ;
 
 ImportDecl  = "import" [ Ident "=" ] QName [ "." "*" ]
               [ ":" Ident { "," Ident } ] ";" ;
+AliasDecl   = "alias" Ident "=" AliasType ";" ;
+AliasType   = Type
+            | "Typedef" "!" AliasType
+            | "Typedef" "!" "(" AliasType { "," Expr } ")" ;
 GroupFile   = "group" QName ( ";" | "{" { TopDecl } "}" ) ;
 QName       = Ident { "." Ident } ;
 
@@ -100,5 +104,9 @@ AssignOp    = "=" | "+=" | "-=" | "*=" | "/=" | "%="
 - `group` e `group nome { ... }` criam namespaces; `main` fica no escopo
   global.
 - `import a.b;` carrega `a/b.dj` ou todos os `.dj` de `a/b/`.
+- `alias Nome = Tipo;` cria outro nome para um tipo. As formas
+  `Typedef!Tipo` e `Typedef!(Tipo, valorPadrao, "nome")` são aceitas; os
+  metadados do `Typedef` são ignorados.
+- `ubyte` aceita literais hexadecimais (`0xA4`, `0xFF`) e vetores `ubyte[]`.
 - `new TcpSocket(...)`, `File(...)`, `TcpSocket(...)` e `Exception(...)` criam
   os objetos embutidos documentados em [`biblioteca.md`](biblioteca.md).

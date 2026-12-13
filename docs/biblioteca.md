@@ -84,6 +84,11 @@ string nome = "Vladimir Putin";
 writeln(nome.substring(9, 13)); // Putin
 writeln(nome.substring(0, 7));  // Vladimir
 writeln(count("banana banana", "na")); // 4
+writeln(nome.indexOf("Putin"));     // 9
+writeln(nome.lastIndexOf("i"));     // 12
+
+string[] partes = "maca,banana,laranja".split(",");
+writeln(partes[1]); // banana
 
 int numero = 90;
 writeln(numero.to!string); // "90"
@@ -95,9 +100,36 @@ exit(0); // encerra o programa
 
 - `substring(inicio, fim)`: intervalo inclusivo; índices inválidos geram erro em tempo de execução.
 - `count(texto, busca)`: conta ocorrências de `busca` em `texto`.
+- `indexOf(busca)` / `lastIndexOf(busca)`: primeira/última posição de um caractere ou substring, ou `-1` se não encontrar.
+- `split(delimitador)`: divide o texto e devolve um `string[]`; espaços em branco são preservados como no D/Java (use `.strip()` no pedaço para removê-los).
 - `.to!string`: converte valor numérico para string (erro se não for numérico).
 - `.toUpper` / `.toLower`: retornam a string em maiúsculas/minúsculas.
 - `exit(codigo)`: termina o processo imediatamente com o código informado.
+
+### Números aleatórios
+
+`uniform(x, y)` devolve um inteiro aleatório entre `x` e `y`, inclusive:
+
+```d
+int dado = uniform(1, 6);
+int moeda = uniform(0, 1);
+```
+
+### Criptografia AES-128
+
+`encrypt(chave, texto)` cifra um texto e devolve `ubyte[]`; `decrypt(chave, cifrado)`
+devolve o texto original. O Djavi usa AES-128-CBC com IV aleatório e padding
+PKCS#7, tudo dentro da VM:
+
+```d
+ubyte[] cifrado = encrypt("senha12345", "No meu banco tem 5 bilhoes de dolares");
+string claro = decrypt("senha12345", cifrado);
+writeln(claro); // No meu banco tem 5 bilhoes de dolares
+```
+
+O `ubyte[]` devolvido por `encrypt` já inclui o IV; guarde-o inteiro. A chave é
+adaptada para 16 bytes (repetida/truncada). Chave errada ou dados corrompidos
+fazem `decrypt` lançar uma exceção.
 
 ## 4. Arquivos
 
@@ -424,7 +456,10 @@ Erros gerados:
 
 - `File`, `TcpSocket`, `Exception` e `MySQL` são objetos nativos embutidos, não
   classes definidas pelo usuário.
-- Ainda não existem classes/structs genéricos, templates, enums, mixins,
-  herança, múltiplos `catch` nem exceções personalizadas.
+- Ainda não existem classes/structs genéricos, templates genéricos, enums,
+  mixins, herança, múltiplos `catch` nem exceções personalizadas.
+- `alias` cria nomes de tipos no escopo do módulo/group, incluindo
+  `Typedef!Tipo` e `Typedef!(Tipo, valorPadrao, "nome")`; aliases de
+  símbolos/funções ainda não existem.
 - O `import` já carrega arquivos e pastas inteiras; os recursos de linguagem
   acima precisam ser implementados antes de serem importados.

@@ -1,0 +1,22 @@
+alias Idade = int;
+alias Metro = Typedef!double;
+alias Segundo = Typedef!(double, 0.0, "segundo");
+alias Texto = string;
+alias Bytes = ubyte[];
+
+int main() {
+    Idade minhaIdade = 30;
+    Metro distancia = 100.0;
+    Segundo tempo = 2.5;
+    Texto nome = "Ana";
+    Bytes raw = [0xA4, 0xFF];
+
+    Idade padrao;
+    Metro vazio;
+    Texto t;
+
+    writeln(minhaIdade, " ", distancia, " ", tempo);
+    writeln(nome, " ", raw[0], " ", raw[1]);
+    writeln(padrao, " ", vazio, " [", t, "]");
+    return 0;
+}

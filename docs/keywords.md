@@ -12,6 +12,7 @@ expandir o seu poder.
 | --- | --- | --- |
 | `group` / `module` | namespace | Declara um grupo/namespace (`module` é aceito como sinônimo compatível com D). |
 | `import` | módulos | Importa arquivos `.dj` ou pastas inteiras no estilo Java/D. |
+| `alias` | tipos | Cria outro nome para um tipo, como `typedef` do C. |
 | `new` | objeto | Cria objetos embutidos, como `new TcpSocket(...)`. |
 | `try` / `catch` / `finally` | erro | Executa código protegido, trata exceções e faz limpeza. |
 | `throw` | erro | Lança um objeto `Exception`. |
@@ -58,6 +59,26 @@ Módulos `std.stdio` e `std.string` também disponibilizam funções embutidas
 como `write`, `writeln`, `print`, `println`, `readln`, `strip`, `stripLeft`,
 `stripRight`, `toLower`, `toUpper` e `chomp`. Veja
 [`biblioteca.md`](biblioteca.md) para arquivos, sockets, exceções e ambiente.
+
+## `alias`
+
+Dá outro nome a um tipo, como o `typedef` do C:
+
+```d
+alias Idade = int;
+Idade minhaIdade = 30;
+
+alias Metro = Typedef!double;
+Metro distancia = 100.0;
+
+alias Segundo = Typedef!(double, 0.0, "segundo");
+Segundo tempo = 2.5;
+```
+
+As formas `Typedef!Tipo` e `Typedef!(Tipo, valorPadrao, "nome")` do D são
+aceitas; o tipo-base é preservado e os metadados extras são ignorados.
+Nesta versão, `alias` cria nomes de tipos no escopo do módulo/group; aliases
+de símbolos/funções ainda não existem.
 
 ## `new`
 
@@ -310,6 +331,14 @@ writeln("Executável: ", __me__);
 Apelidos: `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`,
 `uint64`, `float32`, `float64`.
 
+`ubyte` representa um byte bruto de 0 a 255 e aceita literais hexadecimais,
+inclusive em vetores `ubyte[]`:
+
+```d
+ubyte a = 0xA4;
+ubyte[] bytes = [0x00, 0x7F, 0x80, 0xFF];
+```
+
 ## Interpolação de texto
 
 Dentro de um texto entre aspas duplas, `{$nome}` é substituído pelo valor da
@@ -333,11 +362,26 @@ writeln("a", "b");   // ab\n
 ## Entrada, texto e comandos externos
 
 `readln()` lê uma linha da entrada padrão. `strip`, `stripLeft`, `stripRight`,
-`toLower`, `toUpper` e `chomp` funcionam como funções ou como métodos:
+`toLower`, `toUpper` e `chomp` funcionam como funções ou como métodos.
+`indexOf`, `lastIndexOf`, `canFind`, `replace`, `split` e `substring` também
+estão disponíveis:
 
 ```d
 string nome = readln().strip();
 writeln(nome.toUpper());
+writeln("255.255.255.0".lastIndexOf('.')); // 11
+string[] partes = "maca,banana".split(",");
+writeln(partes[1]); // banana
+```
+
+`uniform(x, y)` devolve um inteiro aleatório entre `x` e `y`, inclusive.
+`encrypt(chave, texto)` devolve um `ubyte[]` cifrado com AES-128 e
+`decrypt(chave, cifrado)` devolve o texto original:
+
+```d
+int dado = uniform(1, 6);
+ubyte[] cifrado = encrypt("senha12345", "texto secreto");
+string claro = decrypt("senha12345", cifrado);
 ```
 
 `system` executa um comando do sistema operacional e devolve sua saída padrão
@@ -368,7 +412,8 @@ writeln(nome, " ", idade.status());
 
 O lexer/parser reconhece o vocabulário reservado de D. Quando um recurso ainda
 não tem implementação, o Djavi gera um erro explícito em vez de tratar a
-palavra como um identificador comum.
+palavra como um identificador comum. Exceções já implementadas nesta lista:
+`alias` (apenas nomes de tipos, no escopo do módulo/group).
 
 `abstract`, `alias`, `align`, `asm`, `assert`, `auto`, `body`, `bool`,
 `break`, `byte`, `case`, `cast`, `catch`, `cdouble`, `cent`, `cfloat`,

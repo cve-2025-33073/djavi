@@ -128,6 +128,8 @@ enum class Op : std::uint8_t {
     MakeAssoc,
     IndexHas,
     IndexDel,
+    StringLastIndexOf,
+    StringSplit,
 };
 
 struct FunctionInfo {

@@ -285,6 +285,14 @@ struct ImportDecl : Decl {
     std::vector<std::string> resolvedModules;
 };
 
+// alias Nome = Tipo;  -> cria outro nome para um tipo (estilo typedef do C/D).
+// A forma Typedef!(Tipo, valorPadrao, "nome") tambem e aceita; os metadados
+// opcionais do Typedef sao ignorados, mas o tipo-base e preservado.
+struct AliasDecl : Decl {
+    std::string name;
+    Type type;
+};
+
 // group nome { ... }  -> vira um prefixo de nomes no bytecode.
 struct GroupDecl : Decl {
     std::string name;

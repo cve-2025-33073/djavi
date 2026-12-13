@@ -1,0 +1,12 @@
+int main() {
+    ubyte a = 0xA4;
+    ubyte b = 0xFF;
+    ubyte zero = 0;
+    ubyte[] dados = [0x00, 0x7F, 0x80, 0xFF];
+
+    writeln(a, " ", b, " ", zero);
+    writeln(dados.length);
+    writeln(dados[0], " ", dados[1], " ", dados[2], " ", dados[3]);
+    writeln(a + b);
+    return 0;
+}

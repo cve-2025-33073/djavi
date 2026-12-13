@@ -1,0 +1,27 @@
+int main() {
+    string ip = "255.255.255.0";
+    writeln(ip.lastIndexOf('.'));
+    writeln(ip.lastIndexOf("255.255"));
+    writeln(ip.lastIndexOf("999"));
+
+    string nome = "Lauro de Paula de Cintra";
+    writeln(nome.lastIndexOf("de"));
+    writeln(nome.lastIndexOf('o'));
+
+    writeln(lastIndexOf("abcabc", "bc"));
+    writeln(lastIndexOf("abcabc", "zz"));
+
+    string frutas = "maca,banana,laranja,mexerica";
+    string[] arrayFrutas = frutas.split(",");
+    writeln(arrayFrutas[0]);
+    writeln(arrayFrutas[1]);
+    writeln(arrayFrutas[3]);
+    writeln(arrayFrutas.length);
+
+    string[] vazio = "".split(",");
+    writeln(vazio.length);
+
+    string[] sem = "abc".split("");
+    writeln(sem.length, " ", sem[0]);
+    return 0;
+}

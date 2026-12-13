@@ -14,4 +14,4 @@ bozo.txt
 .ssh
 .thumb
 .gitignore
-
+*.swp

@@ -199,6 +199,19 @@ bool nativeCallName(const std::string& name, std::string& native) {
         native = "mysql_connect";
         return true;
     }
+    if (name == "uniform" || name == "std.random.uniform" ||
+        name == "random.uniform") {
+        native = "uniform";
+        return true;
+    }
+    if (name == "encrypt") {
+        native = "encrypt";
+        return true;
+    }
+    if (name == "decrypt") {
+        native = "decrypt";
+        return true;
+    }
 
     if (name == "std.file.read" || name == "file.read") {
         native = "std.file.read";
@@ -414,7 +427,8 @@ bc::FunctionInfo FnCompiler::info() const {
     return f;
 }
 
-void FnCompiler::pushDefault(const Type& t) {
+void FnCompiler::pushDefault(const Type& type) {
+    Type t = g_.resolveType(type);
     if (t.isAssoc()) {
         emit(bc::Op::MakeAssoc);
         emitU32(0);
@@ -683,6 +697,26 @@ void FnCompiler::compileCall(const Call& c) {
                                    : bc::Op::StringCanFind);
             return;
         }
+        if (name == "lastIndexOf") {
+            if (c.args.size() != 2)
+                error("a funcao 'lastIndexOf' espera exatamente 2 argumentos "
+                      "(texto e busca)",
+                      c.line, c.col);
+            compileExpr(*c.args[0]);
+            compileExpr(*c.args[1]);
+            emit(bc::Op::StringLastIndexOf);
+            return;
+        }
+        if (name == "split") {
+            if (c.args.size() != 2)
+                error("a funcao 'split' espera exatamente 2 argumentos (texto "
+                      "e delimitador)",
+                      c.line, c.col);
+            compileExpr(*c.args[0]);
+            compileExpr(*c.args[1]);
+            emit(bc::Op::StringSplit);
+            return;
+        }
         if (name == "replace") {
             if (c.args.size() != 3)
                 error("a funcao 'replace' espera exatamente 3 argumentos",
@@ -837,6 +871,26 @@ void FnCompiler::compileCall(const Call& c) {
             compileExpr(*c.args[0]);
             emit(m->name == "indexOf" ? bc::Op::StringIndexOf
                                       : bc::Op::StringCanFind);
+            return;
+        }
+        if (m->name == "lastIndexOf") {
+            if (c.args.size() != 1)
+                error("o metodo '.lastIndexOf()' espera exatamente 1 argumento "
+                      "(caractere ou texto)",
+                      c.line, c.col);
+            compileExpr(*m->base);
+            compileExpr(*c.args[0]);
+            emit(bc::Op::StringLastIndexOf);
+            return;
+        }
+        if (m->name == "split") {
+            if (c.args.size() != 1)
+                error("o metodo '.split()' espera exatamente 1 argumento "
+                      "(delimitador)",
+                      c.line, c.col);
+            compileExpr(*m->base);
+            compileExpr(*c.args[0]);
+            emit(bc::Op::StringSplit);
             return;
         }
         if (m->name == "replace") {
@@ -1585,6 +1639,14 @@ void BytecodeGenerator::collectOne(const Decl& d, const std::string& prefix) {
         }
         return;
     }
+    if (auto* a = dynamic_cast<const AliasDecl*>(&d)) {
+        std::string q = joinName(prefix, a->name);
+        if (typeAliases_.find(q) != typeAliases_.end())
+            throw DjError("o alias '" + q + "' foi declarado mais de uma vez",
+                          a->line, a->col);
+        typeAliases_[q] = a->type;
+        return;
+    }
     if (auto* f = dynamic_cast<const FuncDecl*>(&d)) {
         std::string q = joinName(prefix, f->name);
         auto it = funcIndex_.find(q);
@@ -1627,6 +1689,32 @@ void BytecodeGenerator::collectOne(const Decl& d, const std::string& prefix) {
         collect(g->decls, joinName(prefix, g->name));
         return;
     }
+}
+
+Type BytecodeGenerator::resolveType(const Type& t) const {
+    Type out = t;
+    // Resolve cadeias de alias (alias A = int; alias B = A;).
+    for (std::size_t guard = 0; guard < 32; ++guard) {
+        const Type* alias = nullptr;
+        auto it = typeAliases_.find(out.base);
+        if (it != typeAliases_.end()) {
+            alias = &it->second;
+        } else {
+            for (const auto& kv : typeAliases_) {
+                if (simpleName(kv.first) == out.base) {
+                    alias = &kv.second;
+                    break;
+                }
+            }
+        }
+        if (!alias || alias->base == out.base) break;
+        Type merged = *alias;
+        merged.arrayDepth += out.arrayDepth;
+        merged.pointerDepth += out.pointerDepth;
+        if (out.assocKey) merged.assocKey = out.assocKey;
+        out = merged;
+    }
+    return out;
 }
 
 std::string BytecodeGenerator::resolveFunc(const std::string& prefix,
@@ -1732,9 +1820,11 @@ bc::Program BytecodeGenerator::generate(const Program& program) {
     if (mainSym) {
         mainId = mainSym->id;
         const FuncDecl& m = *mainSym->decl;
+        Type mainParam = m.params.empty() ? Type()
+                                          : resolveType(m.params[0].type);
         program_.entryPassArgs = m.params.size() == 1 &&
-                                 m.params[0].type.base == "string" &&
-                                 m.params[0].type.arrayDepth >= 1;
+                                 mainParam.base == "string" &&
+                                 mainParam.arrayDepth >= 1;
     }
     program_.entry = mainId;
 
