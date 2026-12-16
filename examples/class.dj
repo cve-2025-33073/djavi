@@ -1,0 +1,20 @@
+import std.stdio;
+
+class Pessoa {
+    string nome;
+    int idade;
+
+    this(string nome, int idade) {
+        this.nome = nome;
+        this.idade = idade;
+    }
+
+    void apresentar() {
+        writeln("Oi amores!");
+    }
+}
+
+void main() {
+    auto p = new Pessoa("Ana", 28);
+    p.apresentar();
+}

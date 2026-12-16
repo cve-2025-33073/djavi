@@ -54,7 +54,10 @@ private:
     DeclPtr parseImport();
     DeclPtr parseAlias();
     DeclPtr parseGroup();
+    DeclPtr parseClass();
+    DeclPtr parseInterface();
     FuncDecl* parseFunction(Type ret, const std::string& name, int line, int col);
+    std::unique_ptr<FuncDecl> parseMethod(const std::string& className, bool isInterface);
     DeclPtr parseGlobalVar(Type type, const std::string& name, int line, int col);
 
     // --- comandos ------------------------------------------------------------
@@ -79,6 +82,7 @@ private:
     ExprPtr parsePostfix();
     ExprPtr parsePrimary();
     std::vector<ExprPtr> parseArguments();
+    std::unique_ptr<FuncDecl> parseConstructorDecl(const std::string& className);
 
     // --- literais e interpolacao --------------------------------------------
     ExprPtr buildStringLit(const Token& tok);

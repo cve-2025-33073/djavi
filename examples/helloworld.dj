@@ -7,7 +7,15 @@ void main() {
     int b;
     inc c;
     string ret;
+
+    writeln("
+      Oi amores!
+      Multiplas linhas!
+   ");
+
+
     writeln("--- Cadastro de Usuários (Digite 'sair' para encerrar) ---");
+
 
     while (true) {
         a = 1;

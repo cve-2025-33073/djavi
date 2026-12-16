@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <limits>
 #include <sstream>
 #include <unordered_map>
@@ -392,16 +393,22 @@ void FnCompiler::compileInit() {
 void FnCompiler::compileFunction() {
     const FuncDecl& f = *sym_->decl;
     prefix_ = sym_->prefix;
-    paramCount_ = static_cast<std::uint32_t>(f.params.size());
+    const bool isMethod = f.isMethod;
+    paramCount_ = static_cast<std::uint32_t>(f.params.size()) + (isMethod ? 1 : 0);
     nextSlot_ = paramCount_;
     byRef_.assign(paramCount_, 0);
     hasBody_ = f.body && !f.prototype;
 
     pushScope();
-    for (std::uint32_t i = 0; i < paramCount_; ++i) {
+    std::uint32_t offset = isMethod ? 1 : 0;
+    if (isMethod) {
+        scopes_.back()["this"] = 0;
+        byRef_[0] = 0;
+    }
+    for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(f.params.size()); ++i) {
         const Param& p = f.params[i];
-        byRef_[i] = p.byRef ? 1 : 0;
-        if (!p.name.empty()) scopes_.back()[p.name] = i;
+        byRef_[offset + i] = p.byRef ? 1 : 0;
+        if (!p.name.empty()) scopes_.back()[p.name] = offset + i;
     }
 
     if (!hasBody_) {
@@ -411,18 +418,18 @@ void FnCompiler::compileFunction() {
         return;
     }
 
-    for (std::uint32_t i = 0; i < paramCount_; ++i) {
+    for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(f.params.size()); ++i) {
         const Param& p = f.params[i];
         if (!p.def) continue;
         std::uint32_t skip = newLabel();
         emit(bc::Op::ArgCount);
         emit(bc::Op::PushInt);
-        emitI64(static_cast<std::int64_t>(i));
+        emitI64(static_cast<std::int64_t>(offset + i));
         emit(bc::Op::Le);
         jump(bc::Op::JumpIfFalse, skip);
         compileExpr(*p.def);
         emit(bc::Op::StoreLocal);
-        emitU32(i);
+        emitU32(offset + i);
         bindLabel(skip);
     }
 
@@ -626,6 +633,27 @@ void FnCompiler::compileAssign(const Assign& a) {
 }
 
 void FnCompiler::compileCall(const Call& c) {
+    if (dynamic_cast<const SuperExpr*>(c.callee.get())) {
+        std::uint32_t slot=0;
+        if (!lookupLocal("this", slot)) error("'super(...)' so pode ser usado dentro de um metodo ou construtor", c.line, c.col);
+        emit(bc::Op::LoadLocal); emitU32(slot);
+        for (const auto& a : c.args) compileExpr(*a);
+        emit(bc::Op::SuperInit);
+        emitU32(static_cast<std::uint32_t>(c.args.size()));
+        return;
+    }
+    if (auto* m = dynamic_cast<const Member*>(c.callee.get())) {
+        if (dynamic_cast<const SuperExpr*>(m->base.get())) {
+            std::uint32_t slot=0;
+            if (!lookupLocal("this", slot)) error("'super' so pode ser usado dentro de um metodo ou construtor", c.line, c.col);
+            emit(bc::Op::LoadLocal); emitU32(slot);
+            for (const auto& a : c.args) compileExpr(*a);
+            emit(bc::Op::SuperInvoke);
+            emitU32(intern(m->name));
+            emitU32(static_cast<std::uint32_t>(c.args.size()));
+            return;
+        }
+    }
     auto* id = dynamic_cast<const Ident*>(c.callee.get());
 
     if (id) {
@@ -1031,8 +1059,9 @@ void FnCompiler::compileExpr(const Expr& e) {
     }
     if (auto* x = dynamic_cast<const NewExpr*>(&e)) {
         for (const auto& a : x->args) compileExpr(*a);
+        std::string tname = g_.resolveTypeName(x->typeName);
         emit(bc::Op::NewObject);
-        emitU32(intern(x->typeName));
+        emitU32(intern(tname));
         emitU32(static_cast<std::uint32_t>(x->args.size()));
         return;
     }
@@ -1129,12 +1158,6 @@ void FnCompiler::compileExpr(const Expr& e) {
             emit(bc::Op::ToStringNum);
             return;
         }
-        if (isObjectFieldName(x->name)) {
-            compileExpr(*x->base);
-            emit(bc::Op::ObjectField);
-            emitU32(intern(x->name));
-            return;
-        }
         std::string qname;
         if (flattenCalleeName(x, qname)) {
             std::string q = g_.resolveGlobal(prefix_, qname);
@@ -1145,7 +1168,11 @@ void FnCompiler::compileExpr(const Expr& e) {
                 return;
             }
         }
-        error("o membro '." + x->name + "' nao existe em Djavi", x->line, x->col);
+        // acesso de campo de objeto (builtin ou classe do usuario)
+        compileExpr(*x->base);
+        emit(bc::Op::ObjectField);
+        emitU32(intern(x->name));
+        return;
     }
     if (auto* x = dynamic_cast<const Ternary*>(&e)) {
         std::uint32_t elseL = newLabel();
@@ -1217,6 +1244,10 @@ void FnCompiler::compileLValue(const Expr& e) {
                 return;
             }
         }
+        compileExpr(*x->base);
+        emit(bc::Op::ObjectFieldRef);
+        emitU32(intern(x->name));
+        return;
     }
     error("o lado esquerdo da atribuicao precisa ser uma variavel ou um "
           "elemento de vetor",
@@ -1645,6 +1676,10 @@ void BytecodeGenerator::collect(const std::vector<DeclPtr>& decls,
     for (const auto& d : decls) collectOne(*d, prefix);
 }
 
+static std::string methodSig(const std::string& name, std::size_t arity) {
+    return name + "#" + std::to_string(arity);
+}
+
 void BytecodeGenerator::collectOne(const Decl& d, const std::string& prefix) {
     if (auto* im = dynamic_cast<const ImportDecl*>(&d)) {
         for (const auto& module : im->resolvedModules) {
@@ -1665,6 +1700,48 @@ void BytecodeGenerator::collectOne(const Decl& d, const std::string& prefix) {
             throw DjError("o alias '" + q + "' foi declarado mais de uma vez",
                           a->line, a->col);
         typeAliases_[q] = a->type;
+        return;
+    }
+    if (auto* itf = dynamic_cast<const InterfaceDecl*>(&d)) {
+        std::string q = joinName(prefix, itf->name);
+        if (interfaces_.count(q) || classes_.count(q))
+            throw DjError("o tipo '" + q + "' foi declarado mais de uma vez", itf->line, itf->col);
+        InterfaceSym is;
+        is.decl = itf;
+        is.qualified = q;
+        for (const auto& m : itf->methods)
+            is.required.push_back(methodSig(m->name, m->params.size()));
+        interfaces_[q] = is;
+        return;
+    }
+    if (auto* cd = dynamic_cast<const ClassDecl*>(&d)) {
+        std::string q = joinName(prefix, cd->name);
+        if (interfaces_.count(q) || classes_.count(q))
+            throw DjError("o tipo '" + q + "' foi declarado mais de uma vez", cd->line, cd->col);
+        ClassSym cs;
+        cs.decl = cd;
+        cs.qualified = q;
+        cs.base = cd->baseName;
+        cs.interfaces = cd->interfaces;
+        for (const auto& f : cd->fields) {
+            cs.fieldNames.push_back(f.name);
+            cs.fieldTypes[f.name] = f.type;
+        }
+        for (const auto& m : cd->methods) {
+            std::string mq = q + "." + m->name + "#" + std::to_string(m->params.size());
+            FuncSym fs;
+            fs.decl = m.get();
+            fs.qualified = mq;
+            fs.prefix = q; // method scope
+            funcs_.push_back(fs);
+            funcIndex_[mq] = funcs_.size() - 1;
+            if (m->isConstructor) {
+                cs.methodSigs[methodSig("this", m->params.size())] = mq;
+            } else {
+                cs.methodSigs[methodSig(m->name, m->params.size())] = mq;
+            }
+        }
+        classes_[q] = cs;
         return;
     }
     if (auto* f = dynamic_cast<const FuncDecl*>(&d)) {
@@ -1711,6 +1788,31 @@ void BytecodeGenerator::collectOne(const Decl& d, const std::string& prefix) {
     }
 }
 
+
+std::string BytecodeGenerator::resolveTypeName(const std::string& name) const {
+    if (classes_.count(name) || interfaces_.count(name)) return name;
+    for (const auto& kv : classes_) {
+        if (simpleName(kv.first) == name) return kv.first;
+    }
+    for (const auto& kv : interfaces_) {
+        if (simpleName(kv.first) == name) return kv.first;
+    }
+    return name;
+}
+
+const BytecodeGenerator::ClassSym* BytecodeGenerator::findClass(const std::string& name) const {
+    std::string q = resolveTypeName(name);
+    auto it = classes_.find(q);
+    if (it != classes_.end()) return &it->second;
+    return nullptr;
+}
+
+const BytecodeGenerator::InterfaceSym* BytecodeGenerator::findInterface(const std::string& name) const {
+    std::string q = resolveTypeName(name);
+    auto it = interfaces_.find(q);
+    if (it != interfaces_.end()) return &it->second;
+    return nullptr;
+}
 Type BytecodeGenerator::resolveType(const Type& t) const {
     Type out = t;
     // Resolve cadeias de alias (alias A = int; alias B = A;).
@@ -1803,6 +1905,153 @@ std::string BytecodeGenerator::resolveGlobal(const std::string& prefix,
     return "";
 }
 
+void BytecodeGenerator::build() {
+    auto initIt = funcIndex_.find("__djavi_init__");
+    // init is function 0 slot (not in funcs_ list by id? we reserve slot 0 manually)
+    // find main
+    auto mainIt = funcIndex_.find("main");
+    if (mainIt == funcIndex_.end()) {
+        // try simple name
+        for (auto& kv : funcIndex_) {
+            if (simpleName(kv.first) == "main") { mainIt = funcIndex_.find(kv.first); break; }
+        }
+    }
+    if (mainIt == funcIndex_.end())
+        throw DjError("nao encontrei a funcao 'main'", 1, 1,
+                      "Todo programa Djavi precisa de uma funcao main(). "
+                      "Exemplo:\n  void main() {\n      writeln(\"Oi!\");\n  }");
+
+    const FuncSym& mainSym = funcs_[mainIt->second];
+    const FuncDecl& mainDecl = *mainSym.decl;
+    Type mainParam = mainDecl.params.empty() ? Type() : resolveType(mainDecl.params[0].type);
+    program_.entry = mainSym.id;
+    program_.entryPassArgs = (mainDecl.params.size() == 1 && mainParam.base == "string" && mainParam.arrayDepth >= 1);
+
+    for (std::size_t i = 0; i < globals_.size(); ++i)
+        program_.globals[i].name = globals_[i].qualified;
+    for (std::size_t i = 0; i < funcs_.size(); ++i) {
+        program_.functions[i + 0].name = funcs_[i].qualified; // functions[0] is init, funcs ids start at 1
+        const FuncDecl& f = *funcs_[i].decl;
+        std::uint32_t pc = static_cast<std::uint32_t>(f.params.size());
+        if (f.isMethod) pc += 1;
+        // store in slot by id
+        // but we assigned sequentially above; easier set by index+1
+    }
+    // fix: set by id
+    for (std::size_t i = 0; i < funcs_.size(); ++i) {
+        auto& fi = program_.functions[funcs_[i].id];
+        fi.name = funcs_[i].qualified;
+        const FuncDecl& f = *funcs_[i].decl;
+        std::uint32_t pc = static_cast<std::uint32_t>(f.params.size());
+        if (f.isMethod) pc += 1;
+        fi.paramCount = pc;
+    }
+    (void)initIt;
+}
+
+void BytecodeGenerator::buildClasses() {
+    // normalize names
+    for (auto& kv : classes_) {
+        auto& c = kv.second;
+        if (!c.base.empty()) c.base = resolveTypeName(c.base);
+        for (auto& iname : c.interfaces) iname = resolveTypeName(iname);
+        if (!c.base.empty() && interfaces_.count(c.base) && c.interfaces.empty()) {
+            c.interfaces.push_back(c.base);
+            c.base.clear();
+        }
+    }
+    // validate
+    for (auto& kv : classes_) {
+        auto& c = kv.second;
+        std::string cur = c.base;
+        for (int guard=0; guard<256 && !cur.empty(); ++guard) {
+            if (cur == c.qualified)
+                throw DjError("heranca circular na classe '" + c.qualified + "'", c.decl->line, c.decl->col);
+            auto* b = findClass(cur);
+            if (!b) throw DjError("classe base '" + cur + "' nao encontrada para '" + c.qualified + "'", c.decl->line, c.decl->col);
+            cur = b->base;
+        }
+        for (const auto& iname : c.interfaces) {
+            if (!findInterface(iname))
+                throw DjError("interface '" + iname + "' nao encontrada para a classe '" + c.qualified + "'", c.decl->line, c.decl->col);
+        }
+    }
+
+    std::unordered_map<std::string, bc::ClassInfo> built;
+    std::function<const bc::ClassInfo&(const std::string&)> buildOne;
+    buildOne = [&](const std::string& q) -> const bc::ClassInfo& {
+        auto itb = built.find(q);
+        if (itb != built.end()) return itb->second;
+        auto& cs = classes_[q];
+        bc::ClassInfo ci;
+        ci.name = q;
+        ci.base = cs.base;
+        ci.interfaces = cs.interfaces;
+        if (!cs.base.empty()) {
+            const auto& bi = buildOne(cs.base);
+            ci.fields = bi.fields;
+            ci.methods = bi.methods;
+        }
+        for (const auto& f : cs.fieldNames) {
+            if (std::find(ci.fields.begin(), ci.fields.end(), f) == ci.fields.end())
+                ci.fields.push_back(f);
+        }
+        for (const auto& m : cs.decl->methods) {
+            if (m->isConstructor) {
+                bc::MethodInfo mi; mi.name = "this"; mi.arity = static_cast<std::uint32_t>(m->params.size());
+                auto fit = funcIndex_.find(q + ".this#" + std::to_string(mi.arity));
+                if (fit == funcIndex_.end()) continue;
+                mi.funcId = funcs_[fit->second].id;
+                ci.ctors.push_back(mi);
+                continue;
+            }
+            bc::MethodInfo mi; mi.name = m->name; mi.arity = static_cast<std::uint32_t>(m->params.size());
+            auto fit = funcIndex_.find(q + "." + m->name + "#" + std::to_string(mi.arity));
+            if (fit == funcIndex_.end()) continue;
+            mi.funcId = funcs_[fit->second].id;
+            bool replaced = false;
+            for (auto& ex : ci.methods) {
+                if (ex.name == mi.name && ex.arity == mi.arity) { ex.funcId = mi.funcId; replaced = true; break; }
+            }
+            if (!replaced) ci.methods.push_back(mi);
+            if (m->isOverride) {
+                bool foundInBase = false;
+                std::string cur = cs.base;
+                while (!cur.empty() && !foundInBase) {
+                    const auto* b = findClass(cur);
+                    if (!b) break;
+                    for (const auto& bm : b->decl->methods) {
+                        if (!bm->isConstructor && bm->name == m->name && bm->params.size() == m->params.size()) { foundInBase = true; break; }
+                    }
+                    cur = b->base;
+                }
+                if (!foundInBase)
+                    throw DjError("o metodo '" + m->name + "' usa 'override' mas nao existe metodo correspondente na classe base", m->line, m->col);
+            }
+        }
+        for (const auto& iname : ci.interfaces) {
+            const auto* is = findInterface(iname);
+            if (!is) continue;
+            for (const auto& req : is->required) {
+                std::string rname = req.substr(0, req.find('#'));
+                std::uint32_t rarity = static_cast<std::uint32_t>(std::stoul(req.substr(req.find('#') + 1)));
+                bool ok = false;
+                for (const auto& mm : ci.methods) if (mm.name == rname && mm.arity == rarity) { ok = true; break; }
+                if (!ok)
+                    throw DjError("Amigo! Você herdou uma interface mas não implementou os seus métodos!", cs.decl->line, cs.decl->col);
+            }
+        }
+        built[q] = std::move(ci);
+        return built[q];
+    };
+
+    std::vector<std::string> names;
+    names.reserve(classes_.size());
+    for (auto& kv : classes_) names.push_back(kv.first);
+    std::sort(names.begin(), names.end());
+    for (const auto& n : names) program_.classes.push_back(buildOne(n));
+}
+
 bc::Program BytecodeGenerator::generate(const Program& program) {
     rootPrefix_ = program.moduleName;
     collect(program.decls, program.moduleName);
@@ -1821,32 +2070,9 @@ bc::Program BytecodeGenerator::generate(const Program& program) {
         program_.globals.push_back(std::move(gi));
     }
 
-    std::uint32_t mainId = 0;
-    const FuncSym* mainSym = nullptr;
-    for (const auto& f : funcs_) {
-        if (f.qualified == "main") {
-            mainSym = &f;
-            break;
-        }
-    }
-    if (!mainSym) {
-        for (const auto& f : funcs_) {
-            if (simpleName(f.qualified) == "main") {
-                mainSym = &f;
-                break;
-            }
-        }
-    }
-    if (mainSym) {
-        mainId = mainSym->id;
-        const FuncDecl& m = *mainSym->decl;
-        Type mainParam = m.params.empty() ? Type()
-                                          : resolveType(m.params[0].type);
-        program_.entryPassArgs = m.params.size() == 1 &&
-                                 mainParam.base == "string" &&
-                                 mainParam.arrayDepth >= 1;
-    }
-    program_.entry = mainId;
+    build();
+
+    buildClasses();
 
     FnCompiler init(*this, nullptr, "");
     init.compileInit();

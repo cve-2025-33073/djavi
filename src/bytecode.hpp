@@ -130,6 +130,9 @@ enum class Op : std::uint8_t {
     IndexDel,
     StringLastIndexOf,
     StringSplit,
+    ObjectFieldRef,
+    SuperInit,
+    SuperInvoke,
 };
 
 struct FunctionInfo {
@@ -145,12 +148,28 @@ struct GlobalInfo {
     std::string name;
 };
 
+struct MethodInfo {
+    std::string name;
+    std::uint32_t arity = 0;
+    std::uint32_t funcId = 0;
+};
+
+struct ClassInfo {
+    std::string name;
+    std::string base;
+    std::vector<std::string> interfaces;
+    std::vector<std::string> fields;
+    std::vector<MethodInfo> methods;
+    std::vector<MethodInfo> ctors;
+};
+
 struct Program {
     std::uint32_t entry = 0;
     bool entryPassArgs = false;
     std::vector<std::string> strings;
     std::vector<GlobalInfo> globals;
     std::vector<FunctionInfo> functions;
+    std::vector<ClassInfo> classes;
 };
 
 struct Footer {
@@ -202,6 +221,7 @@ public:
 
     std::size_t pos() const { return pos_; }
     bool eof() const { return pos_ >= size_; }
+    std::size_t remaining() const { return size_ - pos_; }
 
     std::uint8_t u8() {
         need(1);
@@ -291,6 +311,26 @@ inline std::vector<std::uint8_t> serialize(const Program& p) {
         putU8(out, f.hasBody ? 1 : 0);
         putBytes(out, f.code);
     }
+
+    putU32(out, static_cast<std::uint32_t>(p.classes.size()));
+    for (const auto& c : p.classes) {
+        putStr(out, c.name);
+        putStr(out, c.base);
+        putU32(out, static_cast<std::uint32_t>(c.interfaces.size()));
+        for (const auto& i : c.interfaces) putStr(out, i);
+        putU32(out, static_cast<std::uint32_t>(c.fields.size()));
+        for (const auto& f : c.fields) putStr(out, f);
+        auto putMethods = [&](const std::vector<MethodInfo>& ms) {
+            putU32(out, static_cast<std::uint32_t>(ms.size()));
+            for (const auto& m : ms) {
+                putStr(out, m.name);
+                putU32(out, m.arity);
+                putU32(out, m.funcId);
+            }
+        };
+        putMethods(c.methods);
+        putMethods(c.ctors);
+    }
     return out;
 }
 
@@ -328,6 +368,33 @@ inline Program deserialize(const std::uint8_t* data, std::size_t size) {
         f.hasBody = r.u8() != 0;
         f.code = r.bytes();
         p.functions.push_back(std::move(f));
+    }
+
+    if (r.remaining() > 0) {
+        std::uint32_t classCount = r.u32();
+        p.classes.reserve(classCount);
+        for (std::uint32_t i = 0; i < classCount; ++i) {
+            ClassInfo c;
+            c.name = r.str();
+            c.base = r.str();
+            std::uint32_t ic = r.u32();
+            for (std::uint32_t j = 0; j < ic; ++j) c.interfaces.push_back(r.str());
+            std::uint32_t fc = r.u32();
+            for (std::uint32_t j = 0; j < fc; ++j) c.fields.push_back(r.str());
+            auto readMethods = [&](std::vector<MethodInfo>& ms) {
+                std::uint32_t mc = r.u32();
+                for (std::uint32_t j = 0; j < mc; ++j) {
+                    MethodInfo m;
+                    m.name = r.str();
+                    m.arity = r.u32();
+                    m.funcId = r.u32();
+                    ms.push_back(std::move(m));
+                }
+            };
+            readMethods(c.methods);
+            readMethods(c.ctors);
+            p.classes.push_back(std::move(c));
+        }
     }
     return p;
 }

@@ -45,12 +45,34 @@ private:
     std::unordered_map<std::string, Type> typeAliases_;
     std::string rootPrefix_;
 
+    struct ClassSym {
+        const ClassDecl* decl = nullptr;
+        std::string qualified;
+        std::vector<std::string> fieldNames;
+        std::unordered_map<std::string, Type> fieldTypes;
+        std::unordered_map<std::string, std::uint32_t> methodFuncIds; // name -> func id
+        std::unordered_map<std::string, std::string> methodSigs; // name#arity -> qualified
+        std::string base;
+        std::vector<std::string> interfaces;
+    };
+    struct InterfaceSym {
+        const InterfaceDecl* decl = nullptr;
+        std::string qualified;
+        std::vector<std::string> required; // "name#arity"
+    };
+    std::unordered_map<std::string, ClassSym> classes_;
+    std::unordered_map<std::string, InterfaceSym> interfaces_;
+
     void collect(const std::vector<DeclPtr>& decls, const std::string& prefix);
     void collectOne(const Decl& d, const std::string& prefix);
     void build();
+    void buildClasses();
     std::string resolveFunc(const std::string& prefix, const std::string& name) const;
     std::string resolveGlobal(const std::string& prefix, const std::string& name) const;
     Type resolveType(const Type& t) const;
+    std::string resolveTypeName(const std::string& name) const;
+    const ClassSym* findClass(const std::string& name) const;
+    const InterfaceSym* findInterface(const std::string& name) const;
     std::uint32_t intern(const std::string& s);
 
     friend class FnCompiler;

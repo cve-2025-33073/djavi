@@ -108,6 +108,9 @@ struct Object {
     std::vector<std::vector<std::pair<std::string, std::string>>> mysqlRows;
     std::size_t mysqlCursor = 0;
     std::vector<std::string> mysqlCols;
+    // user-defined class instance
+    std::string className;
+    std::unordered_map<std::string, Cell> fields;
 
     ~Object() {
         if (stream) stream->close();
@@ -725,51 +728,6 @@ ObjectPtr makeException(const std::string& message) {
     obj->type = "Exception";
     obj->message = message;
     return obj;
-}
-
-Value makeObject(const std::string& name, const std::vector<Value>& args) {
-    auto obj = std::make_shared<Object>();
-    obj->type = name;
-
-    if (name == "Exception") {
-        if (!args.empty()) obj->message = toString(args[0]);
-        return Value::object(std::move(obj));
-    }
-
-    if (name == "File") {
-        checkArgs(args, 1, 2, "File");
-        obj->path = argString(args, 0, "File");
-        obj->mode = args.size() >= 2 ? argString(args, 1, "File") : "r";
-        if (obj->mode.empty()) obj->mode = "r";
-
-        std::ios::openmode mode = std::ios::in;
-        char first = obj->mode[0];
-        if (first == 'w') mode = std::ios::out | std::ios::trunc;
-        else if (first == 'a') mode = std::ios::out | std::ios::app;
-        else mode = std::ios::in;
-        if (obj->mode.find('+') != std::string::npos)
-            mode |= std::ios::in | std::ios::out;
-        if (obj->mode.find('b') != std::string::npos)
-            mode |= std::ios::binary;
-
-        obj->stream = std::make_shared<std::fstream>(obj->path, mode);
-        if (!obj->stream->is_open())
-            runtimeError("nao consegui abrir o arquivo '" + obj->path +
-                         "' no modo '" + obj->mode + "'");
-        obj->closed = false;
-        return Value::object(std::move(obj));
-    }
-
-    if (name == "TcpSocket") {
-        checkArgs(args, 2, 2, "TcpSocket");
-        obj->host = argString(args, 0, "TcpSocket");
-        obj->port = argInt(args, 1, "TcpSocket");
-        if (obj->port < 1 || obj->port > 65535)
-            runtimeError("porta TCP invalida: " + std::to_string(obj->port));
-        return Value::object(std::move(obj));
-    }
-
-    runtimeError("a classe '" + name + "' ainda nao foi implementada");
 }
 
 void closeObject(Object& obj) {
@@ -1662,251 +1620,13 @@ static Value mysqlConnect(const std::vector<Value>& args) {
     return Value::object(obj);
 }
 
-Value invokeObject(const Value& receiver, const std::string& method,
-                   const std::vector<Value>& args) {
-    Object& obj = requireObject(receiver, "objeto");
-
-    if (obj.type == "File") {
-        ensureOpenStream(obj);
-        if (method == "writeln" || method == "write") {
-            for (const auto& a : args) *obj.stream << toString(a);
-            if (method == "writeln") *obj.stream << '\n';
-            if (!*obj.stream)
-                runtimeError("falha ao escrever no arquivo '" + obj.path + "'");
-            obj.stream->flush();
-            return Value::null();
-        }
-        if (method == "close") {
-            closeObject(obj);
-            return Value::null();
-        }
-        if (method == "flush") {
-            obj.stream->flush();
-            return Value::null();
-        }
-        if (method == "readln") {
-            std::string line;
-            if (std::getline(*obj.stream, line)) line += '\n';
-            return Value::string(std::move(line));
-        }
-        if (method == "readText" || method == "read") {
-            std::ostringstream ss;
-            ss << obj.stream->rdbuf();
-            return Value::string(ss.str());
-        }
-        if (method == "eof")
-            return Value::boolean(obj.stream->eof());
-        if (method == "tell")
-            return Value::integer(static_cast<std::int64_t>(obj.stream->tellg()));
-        if (method == "seek") {
-            checkArgs(args, 1, 1, "seek");
-            obj.stream->clear();
-            obj.stream->seekg(static_cast<std::streamoff>(argInt(args, 0, "seek")));
-            return Value::null();
-        }
-        if (method == "isOpen" || method == "is_open")
-            return Value::boolean(obj.stream->is_open());
-        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
-    }
-
-    if (obj.type == "TcpSocket") {
-        if (method == "connect") {
-            connectObject(obj);
-            return Value::null();
-        }
-        if (method == "send") {
-            checkArgs(args, 1, 1, "send");
-            sendText(obj, argString(args, 0, "send"));
-            return Value::null();
-        }
-        if (method == "sendLine") {
-            checkArgs(args, 1, 1, "sendLine");
-            sendText(obj, argString(args, 0, "sendLine") + "\n");
-            return Value::null();
-        }
-        if (method == "receive")
-            return Value::string(receiveText(obj, false));
-        if (method == "receiveLine")
-            return Value::string(receiveText(obj, true));
-        if (method == "close") {
-            closeObject(obj);
-            return Value::null();
-        }
-        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
-    }
-
-    if (obj.type == "Exception")
-        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
-    if (obj.type == "Library") {
-        if (method == "close") {
-            if (obj.nativeHandle) {
-#ifdef _WIN32
-                FreeLibrary(static_cast<HMODULE>(obj.nativeHandle));
-#else
-                dlclose(obj.nativeHandle);
-#endif
-                obj.nativeHandle = nullptr;
-            }
-            obj.closed = true;
-            return Value::null();
-        }
-        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
-    }
-
-    if (obj.type == "MySQL") {
-        if (method == "close") {
-            obj.closed = true;
-            obj.mysqlConnected = false;
-            obj.mysqlQueried = false;
-            obj.mysqlRows.clear();
-            obj.mysqlCols.clear();
-            obj.mysqlCursor = 0;
-            obj.mysqlAffected = 0;
-            return Value::null();
-        }
-        if (method == "query") {
-            mysqlEnsureConnected(obj);
-            checkArgs(args, 1, 1, "query");
-            std::string sql = argString(args, 0, "query");
-            obj.mysqlRows.clear();
-            obj.mysqlCols.clear();
-            obj.mysqlCursor = 0;
-            obj.mysqlAffected = 0;
-            obj.mysqlQueried = true;
-
-            if (obj.host == "__mock__") {
-                // Mock simples para testes locais/deterministicos.
-                auto up = sql;
-                for (auto& c : up) c = (char)std::toupper((unsigned char)c);
-                auto has = [&](const std::string& s){ return up.find(s) != std::string::npos; };
-                if (has("SINTAXE_ERRADA") || has("SELEC ")) {
-                    runtimeError("Ops! Clausula para MySQL tem erro e não segue o padrão SQL, formule melhor!");
-                }
-                if (has("SELECT") && has("MODELO") && has("CARROS")) {
-                    if (has("WHERE") && has("BILL GATES")) {
-                        obj.mysqlCols = {"modelo"};
-                        // suporta dois modelos se tabela mock "dois" estiver indicada
-                        if (obj.dbName == "Automoveis2") {
-                            obj.mysqlRows.push_back({{"modelo","Tesla Model S"}});
-                            obj.mysqlRows.push_back({{"modelo","Porsche Taycan"}});
-                        } else {
-                            obj.mysqlRows.push_back({{"modelo","Tesla Model S"}});
-                        }
-                    } else {
-                        obj.mysqlCols = {"modelo"};
-                    }
-                } else if (has("SELECT") && has("NOME") && has("USUARIOS")) {
-                    obj.mysqlCols = {"nome","idade"};
-                    obj.mysqlRows.push_back({{"nome","Ana"},{"idade","20"}});
-                    obj.mysqlRows.push_back({{"nome","Beto"},{"idade","30"}});
-                } else if (has("SELECT")) {
-                    // SELECT generico: sem linhas
-                    obj.mysqlCols = {"valor"};
-                } else if (has("INSERT") || has("UPDATE") || has("DELETE") || has("CREATE") || has("DROP")) {
-                    obj.mysqlAffected = 0;
-                } else {
-                    // comando desconhecido no mock
-                    obj.mysqlAffected = 0;
-                }
-                if (!obj.mysqlRows.empty()) obj.mysqlAffected = (std::int64_t)obj.mysqlRows.size();
-                return Value::null();
-            }
-
-            MysqlRunResult r = runMysqlCommand(obj, sql, true);
-            if (r.exitCode != 0) {
-                std::string out = r.out;
-                if (out.find("ERROR") != std::string::npos || out.find("error") != std::string::npos) {
-                    runtimeError("Ops! Clausula para MySQL tem erro e não segue o padrão SQL, formule melhor!");
-                }
-                runtimeError("Ops! Clausula para MySQL tem erro e não segue o padrão SQL, formule melhor!");
-            }
-            std::string out = r.out;
-            std::size_t avail = approxMemAvailable();
-            if (avail != static_cast<std::size_t>(-1) && out.size() > avail) {
-                runtimeError("Ops! Você não tem tanta memória para suportar o resultado requerido do banco, banco gordo demais!");
-            }
-            if (out.empty()) {
-                // comando sem resultado (INSERT/UPDATE/DELETE): tenta ROW_COUNT()
-                MysqlRunResult rc = runMysqlCommand(obj, "SELECT ROW_COUNT()", true);
-                if (rc.exitCode == 0 && !rc.out.empty()) {
-                    // formato: header ROW_COUNT() \n valor
-                    std::vector<std::string> l2; std::string c2;
-                    for (size_t i=0;i<rc.out.size();++i){ if(rc.out[i]=='\n'){l2.push_back(c2); c2.clear();} else if(rc.out[i]!='\r') c2.push_back(rc.out[i]); }
-                    l2.push_back(c2);
-                    if (l2.size() >= 2) {
-                        try { obj.mysqlAffected = std::stoll(l2.back()); } catch (...) { obj.mysqlAffected = 0; }
-                    }
-                }
-                return Value::null();
-            }
-            std::vector<std::string> lines;
-            std::string cur;
-            for (std::size_t i = 0; i < out.size(); ++i) {
-                if (out[i] == '\n') { lines.push_back(cur); cur.clear(); }
-                else if (out[i] == '\r') { }
-                else cur.push_back(out[i]);
-            }
-            lines.push_back(cur);
-            if (!lines.empty() && lines.back().empty()) lines.pop_back();
-            if (lines.empty()) { obj.mysqlAffected = 0; return Value::null(); }
-            auto splitTabs = [](const std::string& line){
-                std::vector<std::string> cols;
-                std::string c;
-                for (size_t i=0;i<line.size();++i){ if(line[i]=='\t'){cols.push_back(c); c.clear();} else c.push_back(line[i]); }
-                cols.push_back(c);
-                return cols;
-            };
-            obj.mysqlCols = splitTabs(lines[0]);
-            bool looksTable = obj.mysqlCols.size() > 1 || (lines.size() > 1);
-            if (!looksTable) {
-                // pode ser resultado escalar de comando; trata como sem linhas
-                obj.mysqlAffected = 0; obj.mysqlCols.clear(); return Value::null();
-            }
-            for (std::size_t i = 1; i < lines.size(); ++i) {
-                if (lines[i].empty() && i + 1 == lines.size()) continue;
-                std::vector<std::string> vals = splitTabs(lines[i]);
-                std::vector<std::pair<std::string,std::string>> row;
-                for (std::size_t c = 0; c < obj.mysqlCols.size(); ++c) {
-                    std::string v = (c < vals.size()) ? vals[c] : "NULL";
-                    if (v == "NULL") v = "";
-                    row.push_back({obj.mysqlCols[c], v});
-                }
-                obj.mysqlRows.push_back(std::move(row));
-            }
-            obj.mysqlAffected = static_cast<std::int64_t>(obj.mysqlRows.size());
-            return Value::null();
-        }
-        if (method == "lines") {
-            if (!obj.mysqlConnected || obj.closed) return Value::integer(-9);
-            mysqlEnsureQueried(obj);
-            return Value::integer(obj.mysqlAffected);
-        }
-        if (method == "ready") {
-            mysqlEnsureQueried(obj);
-            return Value::boolean(obj.mysqlCursor < obj.mysqlRows.size());
-        }
-        if (method == "mysql_fetch_array") {
-            mysqlEnsureQueried(obj);
-            if (obj.mysqlCursor >= obj.mysqlRows.size()) {
-                // retorna array associativo vazio
-                return Value::assoc(std::make_shared<AssocArray>());
-            }
-            auto row = obj.mysqlRows[obj.mysqlCursor++];
-            auto aa = std::make_shared<AssocArray>();
-            for (auto& kv : row) {
-                if (aa->items.find(kv.first) == aa->items.end()) aa->order.push_back(kv.first);
-                aa->items[kv.first] = makeCell(Value::string(kv.second));
-            }
-            return Value::assoc(std::move(aa));
-        }
-        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
-    }
-
-    runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
-}
-
 Value objectField(const Value& receiver, const std::string& field) {
     Object& obj = requireObject(receiver, "objeto");
+    if (!obj.className.empty()) {
+        auto it = obj.fields.find(field);
+        if (it != obj.fields.end()) return derefCopy(*it->second);
+        runtimeError("o campo '." + field + "' nao existe em " + obj.className);
+    }
     if (field == "message") return Value::string(obj.message);
     if (field == "name" || field == "path") return Value::string(obj.path);
     if (field == "mode") return Value::string(obj.mode);
@@ -1928,6 +1648,18 @@ Value objectField(const Value& receiver, const std::string& field) {
     if (obj.type == "Library" && (field == "name" || field == "path")) return Value::string(obj.path);
     if (obj.type == "Library" && field == "closed") return Value::boolean(obj.closed);
     runtimeError("o campo '." + field + "' nao existe em " + obj.type);
+}
+
+Value objectFieldRef(const Value& receiver, const std::string& field) {
+    Object& obj = requireObject(receiver, "objeto");
+    if (!obj.className.empty()) {
+        auto it = obj.fields.find(field);
+        if (it == obj.fields.end())
+            runtimeError("o campo '." + field + "' nao existe em " + obj.className);
+        return Value::reference(it->second);
+    }
+    // builtin object mutable fields are limited; support common ones if needed
+    runtimeError("o campo '." + field + "' nao pode ser atribuido em " + obj.type);
 }
 
 static void* openNativeLibrary(const std::string& name) {
@@ -2597,8 +2329,15 @@ Value nativeCall(const std::string& name, const std::vector<Value>& args) {
 
 class VM {
 public:
+    Value makeObject(const std::string& name, const std::vector<Value>& args);
+    Value invokeObject(const Value& receiver, const std::string& method, const std::vector<Value>& args);
+    const djavi::bc::ClassInfo* findClassInfo(const std::string& name) const;
+
     int run(const djavi::bc::Program& program, int argc, char** argv) {
         program_ = &program;
+        classIndex_.clear();
+        for (std::size_t i = 0; i < program.classes.size(); ++i)
+            classIndex_[program.classes[i].name] = i;
         globals_.clear();
         globals_.reserve(program.globals.size());
         for (std::size_t i = 0; i < program.globals.size(); ++i)
@@ -2644,6 +2383,8 @@ private:
         std::size_t argc = 0;
         std::size_t stackBase = 0;
         std::vector<Cell> slots;
+        std::string className;
+        std::string methodName;
     };
 
     struct Handler {
@@ -2665,6 +2406,7 @@ private:
     std::vector<Handler> handlers_;
     std::mutex threadsMutex_;
     std::vector<std::shared_ptr<ThreadInfo>> threads_;
+    std::unordered_map<std::string, std::size_t> classIndex_;
 
     void joinFinishedThreads() {
         std::vector<std::shared_ptr<ThreadInfo>> toJoin;
@@ -2723,6 +2465,9 @@ private:
                    std::uint32_t funcId, const std::vector<Value>& args,
                    std::weak_ptr<ThreadInfo> control) {
         program_ = &program;
+        classIndex_.clear();
+        for (std::size_t i = 0; i < program.classes.size(); ++i)
+            classIndex_[program.classes[i].name] = i;
         globals_ = std::move(globals);
         threadControl_ = control;
         threaded_ = true;
@@ -2763,6 +2508,21 @@ private:
         fr.funcIndex = id;
         fr.argc = args.size();
         fr.stackBase = stack_.size();
+        // detect method frame name Class.method#arity
+        {
+            const std::string& nm = fn.name;
+            std::size_t hash = nm.rfind('#');
+            std::size_t dot = nm.rfind('.', hash == std::string::npos ? nm.size() : hash);
+            if (dot != std::string::npos) {
+                std::string cls = nm.substr(0, dot);
+                if (classIndex_.count(cls)) {
+                    fr.className = cls;
+                    std::string m = nm.substr(dot + 1);
+                    if (hash != std::string::npos && hash > dot) m = nm.substr(dot + 1, hash - dot - 1);
+                    fr.methodName = m;
+                }
+            }
+        }
         fr.slots.resize(fn.localCount);
         for (auto& slot : fr.slots) slot = makeCell(Value::null());
 
@@ -3455,12 +3215,65 @@ private:
             push(invokeObject(receiver, program_->strings[nameIdx], args));
             break;
         }
+        case Op::SuperInit: {
+            std::uint32_t argc = readU32(code, f.pc);
+            std::vector<Value> args(argc);
+            for (std::uint32_t i = 0; i < argc; ++i) args[argc - 1 - i] = pop();
+            Value receiver = pop();
+            // find base class of current frame's class
+            const Frame& cf = frames_.back();
+            const auto* ci = findClassInfo(cf.className);
+            if (!ci || ci->base.empty()) runtimeError("super(...) usado sem classe base");
+            const auto* base = findClassInfo(ci->base);
+            if (!base) runtimeError("classe base nao encontrada");
+            bool found = false;
+            for (const auto& ctor : base->ctors) {
+                if (ctor.arity == args.size()) {
+                    std::vector<Value> cargs; cargs.push_back(receiver); cargs.insert(cargs.end(), args.begin(), args.end());
+                    (void)callRoot(ctor.funcId, cargs); found = true; break;
+                }
+            }
+            if (!found && !args.empty()) runtimeError("construtor da classe base '" + base->name + "' com " + std::to_string(args.size()) + " argumento(s) nao foi encontrado");
+            push(Value::null());
+            break;
+        }
+        case Op::SuperInvoke: {
+            std::uint32_t nameIdx = readU32(code, f.pc);
+            std::uint32_t argc = readU32(code, f.pc);
+            if (nameIdx >= program_->strings.size()) runtimeError("metodo invalido no bytecode");
+            std::string mname = program_->strings[nameIdx];
+            std::vector<Value> args(argc);
+            for (std::uint32_t i = 0; i < argc; ++i) args[argc - 1 - i] = pop();
+            Value receiver = pop();
+            const Frame& cf = frames_.back();
+            const auto* ci = findClassInfo(cf.className);
+            if (!ci || ci->base.empty()) runtimeError("super." + mname + "() usado sem classe base");
+            const auto* base = findClassInfo(ci->base);
+            if (!base) runtimeError("classe base nao encontrada");
+            bool found = false;
+            for (const auto& m : base->methods) {
+                if (m.name == mname && m.arity == args.size()) {
+                    std::vector<Value> cargs; cargs.push_back(receiver); cargs.insert(cargs.end(), args.begin(), args.end());
+                    push(callRoot(m.funcId, cargs)); found = true; break;
+                }
+            }
+            if (!found) runtimeError("o metodo '." + mname + "()' nao existe na classe base " + base->name);
+            break;
+        }
         case Op::ObjectField: {
             std::uint32_t nameIdx = readU32(code, f.pc);
             if (nameIdx >= program_->strings.size())
                 runtimeError("campo invalido no bytecode");
             Value receiver = pop();
             push(objectField(receiver, program_->strings[nameIdx]));
+            break;
+        }
+        case Op::ObjectFieldRef: {
+            std::uint32_t nameIdx = readU32(code, f.pc);
+            if (nameIdx >= program_->strings.size())
+                runtimeError("campo invalido no bytecode");
+            Value receiver = pop();
+            push(objectFieldRef(receiver, program_->strings[nameIdx]));
             break;
         }
         case Op::NativeCall: {
@@ -3602,6 +3415,355 @@ private:
         }
     }
 };
+
+const djavi::bc::ClassInfo* VM::findClassInfo(const std::string& name) const {
+    auto it = classIndex_.find(name);
+    if (it == classIndex_.end()) return nullptr;
+    return &program_->classes[it->second];
+}
+
+Value VM::invokeObject(const Value& receiver, const std::string& method,
+                   const std::vector<Value>& args) {
+    Object& obj = requireObject(receiver, "objeto");
+
+    if (!obj.className.empty()) {
+        const auto* ci = findClassInfo(obj.className);
+        if (!ci) runtimeError("classe '" + obj.className + "' nao encontrada");
+        // find method by name+arity (most-derived already in ci.methods)
+        for (const auto& m : ci->methods) {
+            if (m.name == method && m.arity == args.size()) {
+                std::vector<Value> cargs;
+                cargs.reserve(args.size() + 1);
+                cargs.push_back(receiver);
+                cargs.insert(cargs.end(), args.begin(), args.end());
+                return callRoot(m.funcId, cargs);
+            }
+        }
+        runtimeError("o metodo '." + method + "()' nao existe em " + obj.className);
+    }
+
+    if (obj.type == "File") {
+        ensureOpenStream(obj);
+        if (method == "writeln" || method == "write") {
+            for (const auto& a : args) *obj.stream << toString(a);
+            if (method == "writeln") *obj.stream << '\n';
+            if (!*obj.stream)
+                runtimeError("falha ao escrever no arquivo '" + obj.path + "'");
+            obj.stream->flush();
+            return Value::null();
+        }
+        if (method == "close") {
+            closeObject(obj);
+            return Value::null();
+        }
+        if (method == "flush") {
+            obj.stream->flush();
+            return Value::null();
+        }
+        if (method == "readln") {
+            std::string line;
+            if (std::getline(*obj.stream, line)) line += '\n';
+            return Value::string(std::move(line));
+        }
+        if (method == "readText" || method == "read") {
+            std::ostringstream ss;
+            ss << obj.stream->rdbuf();
+            return Value::string(ss.str());
+        }
+        if (method == "eof")
+            return Value::boolean(obj.stream->eof());
+        if (method == "tell")
+            return Value::integer(static_cast<std::int64_t>(obj.stream->tellg()));
+        if (method == "seek") {
+            checkArgs(args, 1, 1, "seek");
+            obj.stream->clear();
+            obj.stream->seekg(static_cast<std::streamoff>(argInt(args, 0, "seek")));
+            return Value::null();
+        }
+        if (method == "isOpen" || method == "is_open")
+            return Value::boolean(obj.stream->is_open());
+        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
+    }
+
+    if (obj.type == "TcpSocket") {
+        if (method == "connect") {
+            connectObject(obj);
+            return Value::null();
+        }
+        if (method == "send") {
+            checkArgs(args, 1, 1, "send");
+            sendText(obj, argString(args, 0, "send"));
+            return Value::null();
+        }
+        if (method == "sendLine") {
+            checkArgs(args, 1, 1, "sendLine");
+            sendText(obj, argString(args, 0, "sendLine") + "\n");
+            return Value::null();
+        }
+        if (method == "receive")
+            return Value::string(receiveText(obj, false));
+        if (method == "receiveLine")
+            return Value::string(receiveText(obj, true));
+        if (method == "close") {
+            closeObject(obj);
+            return Value::null();
+        }
+        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
+    }
+
+    if (obj.type == "Exception")
+        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
+    if (obj.type == "Library") {
+        if (method == "close") {
+            if (obj.nativeHandle) {
+#ifdef _WIN32
+                FreeLibrary(static_cast<HMODULE>(obj.nativeHandle));
+#else
+                dlclose(obj.nativeHandle);
+#endif
+                obj.nativeHandle = nullptr;
+            }
+            obj.closed = true;
+            return Value::null();
+        }
+        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
+    }
+
+    if (obj.type == "MySQL") {
+        if (method == "close") {
+            obj.closed = true;
+            obj.mysqlConnected = false;
+            obj.mysqlQueried = false;
+            obj.mysqlRows.clear();
+            obj.mysqlCols.clear();
+            obj.mysqlCursor = 0;
+            obj.mysqlAffected = 0;
+            return Value::null();
+        }
+        if (method == "query") {
+            mysqlEnsureConnected(obj);
+            checkArgs(args, 1, 1, "query");
+            std::string sql = argString(args, 0, "query");
+            obj.mysqlRows.clear();
+            obj.mysqlCols.clear();
+            obj.mysqlCursor = 0;
+            obj.mysqlAffected = 0;
+            obj.mysqlQueried = true;
+
+            if (obj.host == "__mock__") {
+                // Mock simples para testes locais/deterministicos.
+                auto up = sql;
+                for (auto& c : up) c = (char)std::toupper((unsigned char)c);
+                auto has = [&](const std::string& s){ return up.find(s) != std::string::npos; };
+                if (has("SINTAXE_ERRADA") || has("SELEC ")) {
+                    runtimeError("Ops! Clausula para MySQL tem erro e não segue o padrão SQL, formule melhor!");
+                }
+                if (has("SELECT") && has("MODELO") && has("CARROS")) {
+                    if (has("WHERE") && has("BILL GATES")) {
+                        obj.mysqlCols = {"modelo"};
+                        // suporta dois modelos se tabela mock "dois" estiver indicada
+                        if (obj.dbName == "Automoveis2") {
+                            obj.mysqlRows.push_back({{"modelo","Tesla Model S"}});
+                            obj.mysqlRows.push_back({{"modelo","Porsche Taycan"}});
+                        } else {
+                            obj.mysqlRows.push_back({{"modelo","Tesla Model S"}});
+                        }
+                    } else {
+                        obj.mysqlCols = {"modelo"};
+                    }
+                } else if (has("SELECT") && has("NOME") && has("USUARIOS")) {
+                    obj.mysqlCols = {"nome","idade"};
+                    obj.mysqlRows.push_back({{"nome","Ana"},{"idade","20"}});
+                    obj.mysqlRows.push_back({{"nome","Beto"},{"idade","30"}});
+                } else if (has("SELECT")) {
+                    // SELECT generico: sem linhas
+                    obj.mysqlCols = {"valor"};
+                } else if (has("INSERT") || has("UPDATE") || has("DELETE") || has("CREATE") || has("DROP")) {
+                    obj.mysqlAffected = 0;
+                } else {
+                    // comando desconhecido no mock
+                    obj.mysqlAffected = 0;
+                }
+                if (!obj.mysqlRows.empty()) obj.mysqlAffected = (std::int64_t)obj.mysqlRows.size();
+                return Value::null();
+            }
+
+            MysqlRunResult r = runMysqlCommand(obj, sql, true);
+            if (r.exitCode != 0) {
+                std::string out = r.out;
+                if (out.find("ERROR") != std::string::npos || out.find("error") != std::string::npos) {
+                    runtimeError("Ops! Clausula para MySQL tem erro e não segue o padrão SQL, formule melhor!");
+                }
+                runtimeError("Ops! Clausula para MySQL tem erro e não segue o padrão SQL, formule melhor!");
+            }
+            std::string out = r.out;
+            std::size_t avail = approxMemAvailable();
+            if (avail != static_cast<std::size_t>(-1) && out.size() > avail) {
+                runtimeError("Ops! Você não tem tanta memória para suportar o resultado requerido do banco, banco gordo demais!");
+            }
+            if (out.empty()) {
+                // comando sem resultado (INSERT/UPDATE/DELETE): tenta ROW_COUNT()
+                MysqlRunResult rc = runMysqlCommand(obj, "SELECT ROW_COUNT()", true);
+                if (rc.exitCode == 0 && !rc.out.empty()) {
+                    // formato: header ROW_COUNT() \n valor
+                    std::vector<std::string> l2; std::string c2;
+                    for (size_t i=0;i<rc.out.size();++i){ if(rc.out[i]=='\n'){l2.push_back(c2); c2.clear();} else if(rc.out[i]!='\r') c2.push_back(rc.out[i]); }
+                    l2.push_back(c2);
+                    if (l2.size() >= 2) {
+                        try { obj.mysqlAffected = std::stoll(l2.back()); } catch (...) { obj.mysqlAffected = 0; }
+                    }
+                }
+                return Value::null();
+            }
+            std::vector<std::string> lines;
+            std::string cur;
+            for (std::size_t i = 0; i < out.size(); ++i) {
+                if (out[i] == '\n') { lines.push_back(cur); cur.clear(); }
+                else if (out[i] == '\r') { }
+                else cur.push_back(out[i]);
+            }
+            lines.push_back(cur);
+            if (!lines.empty() && lines.back().empty()) lines.pop_back();
+            if (lines.empty()) { obj.mysqlAffected = 0; return Value::null(); }
+            auto splitTabs = [](const std::string& line){
+                std::vector<std::string> cols;
+                std::string c;
+                for (size_t i=0;i<line.size();++i){ if(line[i]=='\t'){cols.push_back(c); c.clear();} else c.push_back(line[i]); }
+                cols.push_back(c);
+                return cols;
+            };
+            obj.mysqlCols = splitTabs(lines[0]);
+            bool looksTable = obj.mysqlCols.size() > 1 || (lines.size() > 1);
+            if (!looksTable) {
+                // pode ser resultado escalar de comando; trata como sem linhas
+                obj.mysqlAffected = 0; obj.mysqlCols.clear(); return Value::null();
+            }
+            for (std::size_t i = 1; i < lines.size(); ++i) {
+                if (lines[i].empty() && i + 1 == lines.size()) continue;
+                std::vector<std::string> vals = splitTabs(lines[i]);
+                std::vector<std::pair<std::string,std::string>> row;
+                for (std::size_t c = 0; c < obj.mysqlCols.size(); ++c) {
+                    std::string v = (c < vals.size()) ? vals[c] : "NULL";
+                    if (v == "NULL") v = "";
+                    row.push_back({obj.mysqlCols[c], v});
+                }
+                obj.mysqlRows.push_back(std::move(row));
+            }
+            obj.mysqlAffected = static_cast<std::int64_t>(obj.mysqlRows.size());
+            return Value::null();
+        }
+        if (method == "lines") {
+            if (!obj.mysqlConnected || obj.closed) return Value::integer(-9);
+            mysqlEnsureQueried(obj);
+            return Value::integer(obj.mysqlAffected);
+        }
+        if (method == "ready") {
+            mysqlEnsureQueried(obj);
+            return Value::boolean(obj.mysqlCursor < obj.mysqlRows.size());
+        }
+        if (method == "mysql_fetch_array") {
+            mysqlEnsureQueried(obj);
+            if (obj.mysqlCursor >= obj.mysqlRows.size()) {
+                // retorna array associativo vazio
+                return Value::assoc(std::make_shared<AssocArray>());
+            }
+            auto row = obj.mysqlRows[obj.mysqlCursor++];
+            auto aa = std::make_shared<AssocArray>();
+            for (auto& kv : row) {
+                if (aa->items.find(kv.first) == aa->items.end()) aa->order.push_back(kv.first);
+                aa->items[kv.first] = makeCell(Value::string(kv.second));
+            }
+            return Value::assoc(std::move(aa));
+        }
+        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
+    }
+
+    runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
+}
+
+
+Value VM::makeObject(const std::string& name, const std::vector<Value>& args) {
+    // user-defined class?
+    {
+        std::string q = name;
+        auto itc = classIndex_.find(q);
+        if (itc == classIndex_.end()) {
+            // try simple name match
+            for (const auto& kv : classIndex_) {
+                if (kv.first == name || (kv.first.size() > name.size() && kv.first.rfind("." + name) == kv.first.size() - name.size() - 1)) { q = kv.first; itc = classIndex_.find(q); break; }
+            }
+        }
+        if (itc != classIndex_.end()) {
+            const auto& ci = program_->classes[itc->second];
+            auto obj = std::make_shared<Object>();
+            obj->type = ci.name;
+            obj->className = ci.name;
+            for (const auto& f : ci.fields) obj->fields[f] = makeCell(Value::null());
+            Value self = Value::object(obj);
+            // call ctor matching arity
+            bool found = false;
+            for (const auto& ctor : ci.ctors) {
+                if (ctor.arity == args.size()) {
+                    std::vector<Value> cargs;
+                    cargs.reserve(args.size() + 1);
+                    cargs.push_back(self);
+                    cargs.insert(cargs.end(), args.begin(), args.end());
+                    (void)callRoot(ctor.funcId, cargs);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found && !args.empty()) {
+                runtimeError("construtor da classe '" + ci.name + "' com " + std::to_string(args.size()) + " argumento(s) nao foi encontrado");
+            }
+            return self;
+        }
+    }
+
+    auto obj = std::make_shared<Object>();
+    obj->type = name;
+
+    if (name == "Exception") {
+        if (!args.empty()) obj->message = toString(args[0]);
+        return Value::object(std::move(obj));
+    }
+
+    if (name == "File") {
+        checkArgs(args, 1, 2, "File");
+        obj->path = argString(args, 0, "File");
+        obj->mode = args.size() >= 2 ? argString(args, 1, "File") : "r";
+        if (obj->mode.empty()) obj->mode = "r";
+
+        std::ios::openmode mode = std::ios::in;
+        char first = obj->mode[0];
+        if (first == 'w') mode = std::ios::out | std::ios::trunc;
+        else if (first == 'a') mode = std::ios::out | std::ios::app;
+        else mode = std::ios::in;
+        if (obj->mode.find('+') != std::string::npos)
+            mode |= std::ios::in | std::ios::out;
+        if (obj->mode.find('b') != std::string::npos)
+            mode |= std::ios::binary;
+
+        obj->stream = std::make_shared<std::fstream>(obj->path, mode);
+        if (!obj->stream->is_open())
+            runtimeError("nao consegui abrir o arquivo '" + obj->path +
+                         "' no modo '" + obj->mode + "'");
+        obj->closed = false;
+        return Value::object(std::move(obj));
+    }
+
+    if (name == "TcpSocket") {
+        checkArgs(args, 2, 2, "TcpSocket");
+        obj->host = argString(args, 0, "TcpSocket");
+        obj->port = argInt(args, 1, "TcpSocket");
+        if (obj->port < 1 || obj->port > 65535)
+            runtimeError("porta TCP invalida: " + std::to_string(obj->port));
+        return Value::object(std::move(obj));
+    }
+
+    runtimeError("a classe '" + name + "' ainda nao foi implementada");
+}
+
 
 #ifndef DJAVI_VM_NO_MAIN
 std::vector<std::uint8_t> readFileBytes(const std::string& path) {

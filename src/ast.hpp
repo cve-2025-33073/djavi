@@ -79,6 +79,8 @@ struct NewExpr : Expr {
     std::vector<ExprPtr> args;
 };
 
+struct SuperExpr : Expr {}; // super (para super(...) ou super.metodo)
+
 struct Ident : Expr {
     std::string name;
     explicit Ident(std::string n) : name(std::move(n)) {}
@@ -262,6 +264,9 @@ struct FuncDecl : Decl {
     std::vector<Param> params;
     StmtPtr body;      // nulo se for apenas prototipo
     bool prototype = false;
+    bool isMethod = false;
+    bool isConstructor = false;
+    bool isOverride = false;
 };
 
 struct GlobalVarDecl : Decl {
@@ -297,6 +302,31 @@ struct AliasDecl : Decl {
 struct GroupDecl : Decl {
     std::string name;
     std::vector<DeclPtr> decls;
+};
+
+struct FieldDecl : Decl {
+    Type type;
+    std::string name;
+    ExprPtr init;
+};
+
+struct MethodDecl : Decl {
+    FuncDecl func;
+    bool isOverride = false;
+    bool isConstructor = false;
+};
+
+struct ClassDecl : Decl {
+    std::string name;
+    std::string baseName;              // vazio se nao herda classe
+    std::vector<std::string> interfaces;
+    std::vector<FieldDecl> fields;
+    std::vector<std::unique_ptr<FuncDecl>> methods; // inclui construtores
+};
+
+struct InterfaceDecl : Decl {
+    std::string name;
+    std::vector<std::unique_ptr<FuncDecl>> methods; // sem corpo
 };
 
 struct Program {

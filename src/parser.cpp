@@ -247,6 +247,8 @@ Program Parser::parseProgram() {
 DeclPtr Parser::parseTopDecl() {
     if (check("import")) return parseImport();
     if (check("alias")) return parseAlias();
+    if (check("class")) return parseClass();
+    if (check("interface")) return parseInterface();
 
     if (check("group") || check("module"))
         fail("um group dentro de outro grupo deve usar chaves: group nome { ... }");
@@ -375,6 +377,102 @@ DeclPtr Parser::parseGlobalVar(Type type, const std::string& name, int line,
     expect(";", "esperava ';' depois da variavel global '" + name + "'");
     return v;
 }
+
+DeclPtr Parser::parseInterface() {
+    auto d = std::make_unique<InterfaceDecl>();
+    d->line = cur().line;
+    d->col = cur().col;
+    expect("interface", "erro interno: esperava 'interface'");
+    d->name = expectIdent("esperava o nome da interface depois de 'interface'");
+    expect("{", "esperava '{' para abrir a interface '" + d->name + "'");
+    while (!atEnd() && !check("}")) {
+        int line = cur().line, col = cur().col;
+        Type ret = parseType();
+        std::string name = expectIdent("esperava o nome do metodo na interface '" + d->name + "'");
+        auto f = std::unique_ptr<FuncDecl>(parseFunction(ret, name, line, col));
+        f->isMethod = true;
+        if (f->body)
+            fail("metodos de interface nao podem ter corpo; apenas a assinatura",
+                 "Exemplo: void falar();");
+        d->methods.push_back(std::move(f));
+    }
+    expect("}", "faltou fechar a interface '" + d->name + "' com '}'");
+    return d;
+}
+
+DeclPtr Parser::parseClass() {
+    auto d = std::make_unique<ClassDecl>();
+    d->line = cur().line;
+    d->col = cur().col;
+    expect("class", "erro interno: esperava 'class'");
+    d->name = expectIdent("esperava o nome da classe depois de 'class'");
+
+    if (match(":")) {
+        d->baseName = expectIdent("esperava o nome da classe ou interface herdada");
+        while (match(",")) {
+            d->interfaces.push_back(expectIdent("esperava o nome da interface herdada"));
+        }
+    }
+
+    expect("{", "esperava '{' para abrir a classe '" + d->name + "'");
+    while (!atEnd() && !check("}")) {
+        bool isOverride = false;
+        if (check("override")) { isOverride = true; advance(); }
+
+        if (check("this") && peekAt(1).is("(")) {
+            Token tt = advance();
+            auto f = std::make_unique<FuncDecl>();
+            f->ret.base = "void";
+            f->name = "this";
+            f->line = tt.line;
+            f->col = tt.col;
+            f->isMethod = true;
+            f->isConstructor = true;
+            expect("(", "esperava '(' depois de 'this'");
+            if (!check(")")) {
+                for (;;) {
+                    Param p;
+                    if (match("global")) p.byRef = true;
+                    p.type = parseType();
+                    p.name = expectIdent("esperava o nome deste parametro");
+                    if (match("=")) p.def = parseExpression();
+                    f->params.push_back(std::move(p));
+                    if (match(",")) continue;
+                    break;
+                }
+            }
+            expect(")", "esperava ')' para fechar os parametros do construtor");
+            if (check("{")) f->body = parseBlock();
+            else fail("esperava '{' para abrir o corpo do construtor");
+            d->methods.push_back(std::move(f));
+            continue;
+        }
+
+        int line = cur().line, col = cur().col;
+        Type t = parseType();
+        std::string name = expectIdent("esperava o nome da propriedade ou metodo na classe '" + d->name + "'");
+
+        if (check("(")) {
+            auto f = std::unique_ptr<FuncDecl>(parseFunction(t, name, line, col));
+            f->isMethod = true;
+            f->isOverride = isOverride;
+            d->methods.push_back(std::move(f));
+        } else {
+            if (isOverride) fail("'override' so pode ser usado em metodos");
+            FieldDecl fd;
+            fd.type = t;
+            fd.name = name;
+            fd.line = line;
+            fd.col = col;
+            if (match("=")) fd.init = parseExpression();
+            expect(";", "esperava ';' depois da propriedade '" + name + "'");
+            d->fields.push_back(std::move(fd));
+        }
+    }
+    expect("}", "faltou fechar a classe '" + d->name + "' com '}'");
+    return d;
+}
+
 
 // ---------------------------------------------------------------------------
 // Comandos
@@ -855,6 +953,16 @@ ExprPtr Parser::parsePrimary() {
                 e->typeName += expectIdent("esperava um nome depois do '.'");
             }
             e->args = parseArguments();
+            return e;
+        }
+        if (s == "this") {
+            auto e = std::make_unique<Ident>("this");
+            e->line = t.line; e->col = t.col;
+            return e;
+        }
+        if (s == "super") {
+            auto e = std::make_unique<SuperExpr>();
+            e->line = t.line; e->col = t.col;
             return e;
         }
         if (s == "__time__" || s == "__os__" || s == "__cpu__" ||

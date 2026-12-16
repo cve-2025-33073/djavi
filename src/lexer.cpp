@@ -181,13 +181,11 @@ Token Lexer::next() {
                 get();
                 break;
             }
-            if (d == '\n')
-                fail("texto aberto com \" e nunca fechado nesta linha", sl, sc);
             if (d == '\\') {
                 raw += get(); // guarda a barra invertida
                 if (eof())
                     fail("texto aberto com \" e nunca fechado", sl, sc);
-                raw += get(); // guarda o caractere escapado
+                raw += get(); // guarda o caractere escapado (inclusive \n)
                 continue;
             }
             raw += get();

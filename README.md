@@ -941,7 +941,7 @@ tests/            casos de teste e script de testes
 docs/             documentação da linguagem
 ```
 
-## Limitações desta versão (0.9.0)
+## Limitações desta versão (0.10.0)
 
 O Djavi já é útil e gera programas reais, mas ainda é um subconjunto. Ainda
 não existem, por exemplo:
