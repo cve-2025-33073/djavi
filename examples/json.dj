@@ -1,0 +1,4 @@
+void main(){
+  string valor = getJson("https://api.telegram.org/bot242424242424242424/getUpdates", "root.description");
+  writeln(valor);
+}
