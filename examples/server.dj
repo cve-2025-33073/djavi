@@ -2,7 +2,12 @@ void main(){
   // Monta o scoket como servidor na pora 2222
   auto sock = new TcpSocket("",2222);
   sock.connect();   
-  writeln("Esperando");
-  auto resposta = sock.receive();
-  writeln("Resposta: {$resposta}");
+  // Enquanto fica sempre esperando pacote terminado com \n na porta 2222
+  while(1==1){
+    writeln("Esperando");
+    // Guarda o que recebeu com \n final pela porta 2222 na variavel resposta
+    auto resposta = sock.receiveLine();
+    // Exibe o que recebeu
+    writeln("Resposta: {$resposta}");
+  }
 }
