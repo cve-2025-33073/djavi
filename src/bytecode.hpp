@@ -133,6 +133,9 @@ enum class Op : std::uint8_t {
     ObjectFieldRef,
     SuperInit,
     SuperInvoke,
+    QuanticAll,
+    ToFifo,
+    ToQuantic,
 };
 
 struct FunctionInfo {

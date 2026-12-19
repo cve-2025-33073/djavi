@@ -268,7 +268,8 @@ private:
     std::vector<std::uint8_t> byRef_;
     bool hasBody_ = false;
 
-    std::vector<std::unordered_map<std::string, std::uint32_t>> scopes_;
+    struct LocalInfo { std::uint32_t slot=0; Type type; };
+    std::vector<std::unordered_map<std::string, LocalInfo>> scopes_;
     std::vector<std::uint32_t> breakTargets_;
     std::vector<std::uint32_t> continueTargets_;
     std::vector<std::size_t> breakHandlerDepths_;
@@ -324,18 +325,35 @@ private:
     void pushScope() { scopes_.push_back({}); }
     void popScope() { scopes_.pop_back(); }
 
-    void declareLocal(const std::string& name) {
+    void declareLocal(const std::string& name, const Type& t = Type()) {
         std::uint32_t slot = allocSlot();
-        scopes_.back()[name] = slot;
+        scopes_.back()[name] = LocalInfo{slot, t};
+    }
+
+    static bool isFifoType(const Type& t) { return !t.isAuto && t.arrayDepth==0 && !t.isAssoc() && t.pointerDepth==0 && t.base=="fifo"; }
+    static bool isQuanticType(const Type& t) { return !t.isAuto && t.arrayDepth==0 && !t.isAssoc() && t.pointerDepth==0 && t.base=="quantic"; }
+    bool localIsFifo(const std::string& name) const { LocalInfo li; return lookupLocalInfo(name, li) && isFifoType(g_.resolveType(li.type)); }
+    bool localIsQuantic(const std::string& name) const { LocalInfo li; return lookupLocalInfo(name, li) && isQuanticType(g_.resolveType(li.type)); }
+    const Type* localType(const std::string& name) const {
+        for (auto it=scopes_.rbegin(); it!=scopes_.rend(); ++it){ auto f=it->find(name); if(f!=it->end()) return &f->second.type; }
+        return nullptr;
     }
 
     bool lookupLocal(const std::string& name, std::uint32_t& slot) const {
         for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it) {
             auto f = it->find(name);
             if (f != it->end()) {
-                slot = f->second;
+                slot = f->second.slot;
                 return true;
             }
+        }
+        return false;
+    }
+
+    bool lookupLocalInfo(const std::string& name, LocalInfo& out) const {
+        for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it) {
+            auto f = it->find(name);
+            if (f != it->end()) { out = f->second; return true; }
         }
         return false;
     }
@@ -377,7 +395,14 @@ void FnCompiler::compileInit() {
         if (!gs.decl) continue;
         prefix_ = gs.prefix;
         if (gs.decl->init) {
+            Type rt = g_.resolveType(gs.decl->type);
+            if (auto* id = dynamic_cast<const Ident*>(gs.decl->init.get())) {
+                if (id->name == "__quantic_all__" && !isQuanticType(rt))
+                    error("o valor 'all' so pode ser atribuido a variaveis do tipo quantic", gs.decl->line, gs.decl->col);
+            }
             compileExpr(*gs.decl->init);
+            if (isFifoType(rt)) emit(bc::Op::ToFifo);
+            else if (isQuanticType(rt)) emit(bc::Op::ToQuantic);
         } else {
             pushDefault(gs.decl->type);
         }
@@ -402,13 +427,13 @@ void FnCompiler::compileFunction() {
     pushScope();
     std::uint32_t offset = isMethod ? 1 : 0;
     if (isMethod) {
-        scopes_.back()["this"] = 0;
+        scopes_.back()["this"] = LocalInfo{0, Type()};
         byRef_[0] = 0;
     }
     for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(f.params.size()); ++i) {
         const Param& p = f.params[i];
         byRef_[offset + i] = p.byRef ? 1 : 0;
-        if (!p.name.empty()) scopes_.back()[p.name] = offset + i;
+        if (!p.name.empty()) scopes_.back()[p.name] = LocalInfo{offset + i, p.type};
     }
 
     if (!hasBody_) {
@@ -480,6 +505,13 @@ void FnCompiler::pushDefault(const Type& type) {
         emitF64(0.0);
     } else if (t.base == "string" || t.base == "json") {
         pushStringConst("");
+    } else if (t.base == "fifo") {
+        pushStringConst("");
+        emit(bc::Op::ToFifo);
+    } else if (t.base == "quantic") {
+        emit(bc::Op::PushBool);
+        emitU8(0);
+        emit(bc::Op::ToQuantic);
     } else {
         emit(bc::Op::PushInt);
         emitI64(0);
@@ -618,8 +650,50 @@ void FnCompiler::compileUnary(const Unary& u) {
 
 void FnCompiler::compileAssign(const Assign& a) {
     if (a.op == "=") {
+        // cast implicito para fifo/quantic em atribuicao a var local tipada
+        // valida all -> apenas quantic
+        if (auto* rid = dynamic_cast<const Ident*>(a.rhs.get())) {
+            if (rid->name == "__quantic_all__") {
+                bool ok = false;
+                bool known = false;
+                if (auto* lid = dynamic_cast<const Ident*>(a.lhs.get())) {
+                    LocalInfo li;
+                    if (lookupLocalInfo(lid->name, li)) {
+                        known = true;
+                        Type rt = g_.resolveType(li.type);
+                        ok = isQuanticType(rt) || rt.isAuto || rt.base == "auto";
+                    } else {
+                        std::string q = g_.resolveGlobal(prefix_, lid->name);
+                        auto it = g_.globalIndex_.find(q);
+                        if (!q.empty() && it != g_.globalIndex_.end()) {
+                            known = true;
+                            Type rt = g_.resolveType(g_.globals_[it->second].decl->type);
+                            ok = isQuanticType(rt) || rt.isAuto || rt.base == "auto";
+                        }
+                    }
+                }
+                if (known && !ok)
+                    error("o valor 'all' so pode ser atribuido a variaveis do tipo quantic", a.line, a.col);
+            }
+        }
         compileLValue(*a.lhs);
         compileExpr(*a.rhs);
+        if (auto* id = dynamic_cast<const Ident*>(a.lhs.get())) {
+            LocalInfo li;
+            if (lookupLocalInfo(id->name, li)) {
+                Type rt = g_.resolveType(li.type);
+                if (isFifoType(rt)) emit(bc::Op::ToFifo);
+                else if (isQuanticType(rt)) emit(bc::Op::ToQuantic);
+            } else {
+                std::string q = g_.resolveGlobal(prefix_, id->name);
+                auto it = g_.globalIndex_.find(q);
+                if (!q.empty() && it != g_.globalIndex_.end()) {
+                    Type rt = g_.resolveType(g_.globals_[it->second].decl->type);
+                    if (isFifoType(rt)) emit(bc::Op::ToFifo);
+                    else if (isQuanticType(rt)) emit(bc::Op::ToQuantic);
+                }
+            }
+        }
         emit(bc::Op::Assign);
         return;
     }
@@ -1066,6 +1140,10 @@ void FnCompiler::compileExpr(const Expr& e) {
         return;
     }
     if (auto* x = dynamic_cast<const Ident*>(&e)) {
+        if (x->name == "__quantic_all__") {
+            emit(bc::Op::QuanticAll);
+            return;
+        }
         std::uint32_t slot = 0;
         if (lookupLocal(x->name, slot)) {
             emit(bc::Op::LoadLocal);
@@ -1296,13 +1374,22 @@ void FnCompiler::compileStmt(const Stmt& s) {
     }
     if (auto* v = dynamic_cast<const VarDecl*>(&s)) {
         std::uint32_t slot = allocSlot();
-        if (v->init)
+        if (v->init) {
+            Type rt = g_.resolveType(v->type);
+            // all so pode ser atribuido a quantic
+            if (auto* id = dynamic_cast<const Ident*>(v->init.get())) {
+                if (id->name == "__quantic_all__" && !isQuanticType(rt) && !(rt.isAuto || rt.base == "auto" || rt.empty()))
+                    error("o valor 'all' so pode ser atribuido a variaveis do tipo quantic", v->line, v->col);
+            }
             compileExpr(*v->init);
-        else
+            if (isFifoType(rt)) { emit(bc::Op::ToFifo); }
+            else if (isQuanticType(rt)) { emit(bc::Op::ToQuantic); }
+        } else {
             pushDefault(v->type);
+        }
         emit(bc::Op::StoreLocal);
         emitU32(slot);
-        scopes_.back()[v->name] = slot;
+        scopes_.back()[v->name] = LocalInfo{slot, v->type};
         return;
     }
     if (auto* e = dynamic_cast<const ExprStmt*>(&s)) {
@@ -1415,7 +1502,7 @@ void FnCompiler::compileStmt(const Stmt& s) {
             emitU32(varSlot);
         }
 
-        scopes_.back()[f->name] = varSlot;
+        scopes_.back()[f->name] = LocalInfo{varSlot, f->hasType ? f->type : Type()};
         breakTargets_.push_back(endL);
         continueTargets_.push_back(incL);
         breakHandlerDepths_.push_back(activeHandlers_.size());
@@ -1529,7 +1616,7 @@ void FnCompiler::compileStmt(const Stmt& s) {
                 bindLabel(catchL);
                 pushScope();
                 std::uint32_t errSlot = allocSlot();
-                scopes_.back()[t->errorName] = errSlot;
+                scopes_.back()[t->errorName] = LocalInfo{errSlot, Type()};
                 emit(bc::Op::StoreLocal);
                 emitU32(errSlot);
                 compileStmt(*t->catchBody);
@@ -1574,7 +1661,7 @@ void FnCompiler::compileStmt(const Stmt& s) {
             bindLabel(catchL);
             pushScope();
             std::uint32_t errSlot = allocSlot();
-            scopes_.back()[t->errorName] = errSlot;
+            scopes_.back()[t->errorName] = LocalInfo{errSlot, Type()};
             emit(bc::Op::StoreLocal);
             emitU32(errSlot);
             compileStmt(*t->catchBody);

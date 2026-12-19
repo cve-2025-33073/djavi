@@ -13,7 +13,12 @@ expandir o seu poder.
 | `group` / `module` | namespace | Declara um grupo/namespace (`module` é aceito como sinônimo compatível com D). |
 | `import` | módulos | Importa arquivos `.dj` ou pastas inteiras no estilo Java/D. |
 | `alias` | tipos | Cria outro nome para um tipo, como `typedef` do C. |
-| `new` | objeto | Cria objetos embutidos, como `new TcpSocket(...)`. |
+| `class` | tipo | Define uma classe com campos, métodos e construtores. |
+| `interface` | tipo | Define uma interface (assinaturas de métodos). |
+| `new` | objeto | Cria uma instância de classe ou objeto embutido. |
+| `this` | objeto | Referência ao objeto atual; `this(...)` define construtor. |
+| `super` | objeto | Acessa construtor/métodos da classe base. |
+| `override` | método | Indica que um método sobrescreve um método da base. |
 | `try` / `catch` / `finally` | erro | Executa código protegido, trata exceções e faz limpeza. |
 | `throw` | erro | Lança um objeto `Exception`. |
 | `global` | referência | Passa um parâmetro por referência (no lugar de `ref` do D). |
@@ -30,6 +35,9 @@ expandir o seu poder.
 | `true` / `false` | valor | Literais booleanos. |
 | `null` | valor | Literal nulo. |
 | `auto` | tipo | Tipo deduzido automaticamente pelo compilador. |
+| `fifo` | tipo | Buffer textual consumível (máx. 1024 bytes); esvazia ao imprimir/retornar. |
+| `quantic` | tipo | Valor ternário (`true`, `false`, `all`) com comportamento quântico/entropia. |
+| `all` | valor | Estado quântico que casa com `true` e `false` (só para `quantic`). |
 
 ## `import`
 

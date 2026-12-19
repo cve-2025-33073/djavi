@@ -275,6 +275,40 @@ int[] numeros = [10, 20, 30];
 writeln(numeros.length); // 3
 ```
 
+### `fifo`: buffer consumível (máx. 1024 bytes)
+
+`fifo` guarda um texto temporário de até 1024 bytes. Ao ser **impresso** ou
+**retornado**, o conteúdo é consumido e a variável fica vazia. Comparações não
+consomem o conteúdo.
+
+```d
+fifo variavel = "foo 0101010101010 bar";
+writeln(variavel); // foo 0101010101010 bar
+writeln(variavel); // (vazio: já foi consumido)
+```
+
+Se o valor passar de 1024 bytes, o Djavi lança uma exceção com a mensagem:
+`Você estorou uma varíavel fifo, ela recebeu mais do que aguenta! Trate isso!`
+
+### `quantic`: valor ternário (true, false, all)
+
+`quantic` é um tipo especial parecido com booleano, mas ternário: pode ser
+`true`, `false` ou `all`. `all` representa os dois estados ao mesmo tempo
+(como o gato de Schrödinger).
+
+```d
+quantic variavel = all;
+if (variavel == true) { /* verdadeiro: all casa com true e false */ }
+
+quantic v2 = false;
+if (v2 == true) { /* falso */ }
+```
+
+`all` só pode ser atribuído a variáveis do tipo `quantic`; atribuir `all` a
+`bool` gera erro. Quanto menos uma variável `quantic` é observada
+(impressa/retornada/lida), mais seu valor pode variar com a entropia; quanto
+mais é observada, mais tende a se estabilizar no primeiro valor observado.
+
 ### `alias`: outros nomes para tipos
 
 `alias Nome = Tipo;` cria outro nome para um tipo, como o `typedef` do C:
@@ -946,13 +980,17 @@ docs/             documentação da linguagem
 O Djavi já é útil e gera programas reais, mas ainda é um subconjunto. Ainda
 não existem, por exemplo:
 
-- classes e structs definidos pelo usuário;
+- structs definidos pelo usuário;
 - templates genéricos, enums e `mixin` (as formas `Typedef!` de `alias` são a
   exceção);
 - múltiplos `catch` e classes de exceção personalizadas;
-- herança, interfaces e polimorfismo;
 - ponteiros/FFI/`hardware` apenas em subconjunto seguro (sem BIOS real;
   FFI C simples, até 4 args).
+
+Classes e interfaces definidas pelo usuário já existem (campos, métodos,
+construtores `this(...)`, herança simples, `super(...)`/`super.metodo()`,
+`override` e verificação de métodos de interface). Inicializadores de campo
+ainda não são aplicados em tempo de execução.
 
 O `alias` já cria nomes de tipos no escopo do módulo/group, inclusive com as
 formas `Typedef!Tipo` e `Typedef!(Tipo, valorPadrao, "nome")`; aliases de

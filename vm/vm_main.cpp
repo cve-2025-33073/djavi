@@ -127,6 +127,16 @@ struct Object {
 };
 using ObjectPtr = std::shared_ptr<Object>;
 
+struct FifoState {
+    std::string data;
+};
+struct QuanticState {
+    std::int8_t state = 2; // 0=false,1=true,2=all
+    std::int8_t first = -1;
+    std::uint32_t obs = 0;
+    std::uint64_t lastTick = 0;
+};
+
 struct Value {
     enum class Kind : std::uint8_t {
         Null,
@@ -140,7 +150,9 @@ struct Value {
         Ref,
         Pointer,
         Deleted,
-        AssocArray
+        AssocArray,
+        Fifo,
+        Quantic
     };
 
     Kind kind = Kind::Null;
@@ -155,6 +167,8 @@ struct Value {
     std::shared_ptr<AssocArray> aarr;
     ObjectPtr obj;
     Cell ref;
+    std::shared_ptr<FifoState> fifo;
+    std::shared_ptr<QuanticState> q;
 
     static Value null() { return Value{}; }
 
@@ -233,6 +247,24 @@ struct Value {
         x.kind = Kind::Deleted;
         return x;
     }
+
+    static Value makeFifo(const std::string& v) {
+        Value x;
+        x.kind = Kind::Fifo;
+        x.fifo = std::make_shared<FifoState>();
+        x.fifo->data = v;
+        return x;
+    }
+
+    static Value quantic(int state) {
+        Value x;
+        x.kind = Kind::Quantic;
+        x.q = std::make_shared<QuanticState>();
+        x.q->state = static_cast<std::int8_t>(state);
+        x.q->first = -1;
+        x.q->obs = 0;
+        return x;
+    }
 };
 
 Cell makeCell(Value v) { return std::make_shared<Value>(std::move(v)); }
@@ -282,6 +314,80 @@ Value deepCopy(const Value& v) {
 
 Value normalize(const Value& v) { return derefCopy(v); }
 
+static constexpr const char* FIFO_OVERFLOW =
+    "Você estorou uma varíavel fifo, ela recebeu mais do que aguenta! Trate isso!";
+
+std::string quanticName(std::int8_t s) {
+    if (s == 0) return "false";
+    if (s == 1) return "true";
+    return "all";
+}
+
+static std::mt19937& rng() {
+    static thread_local std::mt19937 gen((std::random_device())());
+    return gen;
+}
+
+static std::uint64_t nowNs() {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+void quanticMaybeDrift(QuanticState& q) {
+    std::uint64_t t = nowNs();
+    if (q.lastTick == 0) { q.lastTick = t; return; }
+    std::uint64_t dt = t - q.lastTick;
+    std::uint64_t window = 200000000ULL + static_cast<std::uint64_t>(q.obs) * 300000000ULL;
+    if (dt < window) return;
+    q.lastTick = t;
+    std::uniform_int_distribution<int> d(0, static_cast<int>(q.obs + 3));
+    if (d(rng()) == 0) {
+        std::uniform_int_distribution<int> d3(0, 2);
+        q.state = static_cast<std::int8_t>(d3(rng()));
+    }
+}
+
+int quanticObserve(Value& v) {
+    if (!v.q) v.q = std::make_shared<QuanticState>();
+    QuanticState& q = *v.q;
+    quanticMaybeDrift(q);
+    if (q.obs == 0) {
+        if (q.state == 2) {
+            std::uniform_int_distribution<int> d(0, 2);
+            q.state = static_cast<std::int8_t>(d(rng()));
+        }
+        q.first = q.state;
+        q.obs = 1;
+        q.lastTick = nowNs();
+        return q.state;
+    }
+    std::uniform_int_distribution<int> d(0, static_cast<int>(q.obs + 3));
+    int r = d(rng());
+    q.obs++;
+    if (r < static_cast<int>(q.obs)) {
+        q.state = q.first;
+    } else {
+        std::uniform_int_distribution<int> d3(0, 2);
+        q.state = static_cast<std::int8_t>(d3(rng()));
+    }
+    q.lastTick = nowNs();
+    return q.state;
+}
+
+int quanticObserveCopy(const Value& v0) {
+    Value& v = const_cast<Value&>(v0);
+    return quanticObserve(v);
+}
+
+int quanticCurrent(const Value& v) {
+    if (!v.q) return 2;
+    QuanticState& q = *v.q;
+    quanticMaybeDrift(q);
+    return q.state;
+}
+
+
 bool truthy(const Value& v) {
     const Value& r = deref(v);
     switch (r.kind) {
@@ -297,9 +403,15 @@ bool truthy(const Value& v) {
     case Value::Kind::Pointer: return r.ref != nullptr;
     case Value::Kind::Deleted: return false;
     case Value::Kind::Ref: return false;
+    case Value::Kind::Fifo: return r.fifo && !r.fifo->data.empty();
+    case Value::Kind::Quantic: {
+        int st = quanticObserveCopy(r);
+        return st == 1 || st == 2; // true or all
+    }
     }
     return false;
 }
+
 
 std::string formatFloat(double d) {
     std::ostringstream os;
@@ -318,6 +430,14 @@ std::string toString(const Value& v) {
     case Value::Kind::Float: return formatFloat(r.f);
     case Value::Kind::Char: return std::string(1, static_cast<char>(r.c));
     case Value::Kind::String: return r.s;
+    case Value::Kind::Fifo: {
+        if (!r.fifo) return "";
+        return r.fifo->data;
+    }
+    case Value::Kind::Quantic: {
+        int st = quanticObserveCopy(r);
+        return quanticName(static_cast<std::int8_t>(st));
+    }
     case Value::Kind::Array: {
         std::string out = "[";
         for (std::size_t i = 0; i < r.arr->items.size(); ++i) {
@@ -464,9 +584,69 @@ int requireIndex(const Value& v) {
     return static_cast<int>(i);
 }
 
+
+static bool quanticEqualsConst(const Value& q, const Value& other) {
+    // comparacao observa/le o valor quantico, mas "all" casa com true e false.
+    const Value& r = deref(q);
+    const Value& o = deref(other);
+    // aplica drift/observacao
+    int qs = quanticCurrent(r);
+    // conta observacao (estabiliza) sem destruir semantica de all
+    if (r.q) {
+        QuanticState& st = *r.q;
+        if (st.obs == 0) {
+            if (st.state == 2) {
+                st.first = 2; // primeiro observado foi all
+            } else {
+                st.first = st.state;
+            }
+            st.obs = 1;
+            st.lastTick = nowNs();
+        } else {
+            // observacao extra tende ao primeiro
+            std::uniform_int_distribution<int> d(0, static_cast<int>(st.obs + 3));
+            int rr = d(rng());
+            st.obs++;
+            if (rr >= static_cast<int>(st.obs)) {
+                std::uniform_int_distribution<int> d3(0, 2);
+                st.state = static_cast<std::int8_t>(d3(rng()));
+            } else {
+                st.state = st.first;
+            }
+            st.lastTick = nowNs();
+        }
+        qs = st.state;
+    }
+    if (o.kind == Value::Kind::Quantic) {
+        int os = quanticCurrent(o);
+        if (qs == 2 || os == 2) return true;
+        return qs == os;
+    }
+    if (o.kind == Value::Kind::Bool) {
+        if (qs == 2) return true; // all == true e all == false
+        return (qs == 1) == o.b;
+    }
+    if (isNumeric(o)) {
+        if (qs == 2) return (asInt(o) == 0 || asInt(o) == 1);
+        return asInt(o) == (qs == 1 ? 1 : 0);
+    }
+    return false;
+}
+
 bool equalValues(const Value& a, const Value& b) {
     const Value& x = deref(a);
     const Value& y = deref(b);
+    if (x.kind == Value::Kind::Quantic || y.kind == Value::Kind::Quantic) {
+        if (x.kind == Value::Kind::Quantic) return quanticEqualsConst(x, y);
+        return quanticEqualsConst(y, x);
+    }
+    if (x.kind == Value::Kind::Fifo || y.kind == Value::Kind::Fifo) {
+        auto fstr = [](const Value& v)->std::string { return v.fifo ? v.fifo->data : std::string(); };
+        if (x.kind == Value::Kind::Fifo && y.kind == Value::Kind::Fifo)
+            return fstr(x) == fstr(y);
+        if (x.kind == Value::Kind::Fifo) return fstr(x) == toString(y);
+        return fstr(y) == toString(x);
+    }
     if (isNumeric(x) && isNumeric(y)) {
         if (isIntegral(x) && isIntegral(y)) return asInt(x) == asInt(y);
         return asFloat(x) == asFloat(y);
@@ -2941,7 +3121,18 @@ private:
         }
         case Op::ToString: {
             Value v = pop();
-            push(Value::string(toString(v)));
+            Value* r = (v.kind == Value::Kind::Ref && v.ref) ? v.ref.get() : &v;
+            if (r->kind == Value::Kind::Quantic) {
+                // observacao por leitura/conversao textual
+                int st = quanticObserve(*r);
+                push(Value::string(quanticName(static_cast<std::int8_t>(st))));
+            } else {
+                // fifo: conversao nao consome (consome apenas impressao/retorno)
+                if (r->kind == Value::Kind::Fifo)
+                    push(Value::string(r->fifo ? r->fifo->data : ""));
+                else
+                    push(Value::string(toString(v)));
+            }
             break;
         }
         case Op::ToStringNum: {
@@ -2954,6 +3145,48 @@ private:
         case Op::ToBool: {
             Value v = pop();
             push(Value::boolean(truthy(v)));
+            break;
+        }
+        case Op::QuanticAll: {
+            push(Value::quantic(2));
+            break;
+        }
+        case Op::ToFifo: {
+            Value v = pop();
+            Value* r = (v.kind == Value::Kind::Ref && v.ref) ? v.ref.get() : &v;
+            std::string data;
+            if (r->kind == Value::Kind::Fifo) {
+                data = r->fifo ? r->fifo->data : "";
+            } else if (r->kind == Value::Kind::Quantic) {
+                data = quanticName(static_cast<std::int8_t>(quanticCurrent(*r)));
+            } else {
+                data = toString(*r);
+            }
+            if (data.size() > 1024)
+                runtimeError(FIFO_OVERFLOW);
+            push(Value::makeFifo(data));
+            break;
+        }
+        case Op::ToQuantic: {
+            Value v = pop();
+            const Value& r = deref(v);
+            if (r.kind == Value::Kind::Quantic) {
+                push(derefCopy(r));
+            } else if (r.kind == Value::Kind::Bool) {
+                push(Value::quantic(r.b ? 1 : 0));
+            } else if (r.kind == Value::Kind::Int || r.kind == Value::Kind::Char) {
+                push(Value::quantic(asInt(r) != 0 ? 1 : 0));
+            } else if (r.kind == Value::Kind::String) {
+                std::string s = lowerCopy(stripCopy(r.s));
+                if (s == "true") push(Value::quantic(1));
+                else if (s == "false") push(Value::quantic(0));
+                else if (s == "all") push(Value::quantic(2));
+                else runtimeError("valor invalido para quantic: '" + r.s + "'");
+            } else if (r.kind == Value::Kind::Null) {
+                push(Value::quantic(0));
+            } else {
+                runtimeError("nao consegui converter esse valor para quantic");
+            }
             break;
         }
         case Op::Jump: {
@@ -2992,9 +3225,21 @@ private:
             pushFrame(id, args);
             break;
         }
-        case Op::Return:
+        case Op::Return: {
+            if (!stack_.empty()) {
+                Value& top = stack_.back();
+                Value* rv = (top.kind == Value::Kind::Ref && top.ref) ? top.ref.get() : &top;
+                if (rv->kind == Value::Kind::Fifo) {
+                    std::string out = rv->fifo ? rv->fifo->data : std::string();
+                    if (rv->fifo) rv->fifo->data.clear();
+                    stack_.back() = Value::makeFifo(out);
+                } else if (rv->kind == Value::Kind::Quantic) {
+                    quanticObserve(*rv);
+                }
+            }
             doReturn();
             break;
+        }
         case Op::ArgCount: {
             push(Value::integer(static_cast<std::int64_t>(f.argc)));
             break;
@@ -3005,11 +3250,25 @@ private:
             std::vector<Value> vals(count);
             for (std::uint32_t i = 0; i < count; ++i)
                 vals[count - 1 - i] = pop();
+            auto consumePrint = [&](Value& v) -> std::string {
+                Value* r = &v;
+                if (r->kind == Value::Kind::Ref && r->ref) r = r->ref.get();
+                if (r->kind == Value::Kind::Fifo) {
+                    std::string out = r->fifo ? r->fifo->data : std::string();
+                    if (r->fifo) r->fifo->data.clear();
+                    return out;
+                }
+                if (r->kind == Value::Kind::Quantic) {
+                    int st = quanticObserve(*r);
+                    return quanticName(static_cast<std::int8_t>(st));
+                }
+                return toString(*r);
+            };
             if (inWebMode()) {
-                for (const auto& v : vals) g_web->output += toString(v);
+                for (auto& v : vals) g_web->output += consumePrint(v);
                 if (newline) g_web->output += '\n';
             } else {
-                for (const auto& v : vals) std::cout << toString(v);
+                for (auto& v : vals) std::cout << consumePrint(v);
                 if (newline) std::cout << '\n';
             }
             break;

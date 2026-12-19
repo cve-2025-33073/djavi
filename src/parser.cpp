@@ -77,7 +77,7 @@ bool Parser::isTypeKeyword(const std::string& s) {
         "string", "json", "size_t", "auto",
         "int8", "int16", "int32", "int64",
         "uint8", "uint16", "uint32", "uint64",
-        "float32", "float64", nullptr};
+        "float32", "float64", "fifo", "quantic", nullptr};
     for (int i = 0; types[i]; ++i)
         if (s == types[i]) return true;
     return false;
@@ -933,6 +933,12 @@ ExprPtr Parser::parsePrimary() {
         const std::string& s = t.text;
         if (s == "true" || s == "false") {
             auto e = std::make_unique<BoolLit>(s == "true");
+            e->line = t.line;
+            e->col = t.col;
+            return e;
+        }
+        if (s == "all") {
+            auto e = std::make_unique<Ident>("__quantic_all__");
             e->line = t.line;
             e->col = t.col;
             return e;

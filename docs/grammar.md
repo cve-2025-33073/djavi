@@ -14,8 +14,17 @@ AliasType   = Type
 GroupFile   = "group" QName ( ";" | "{" { TopDecl } "}" ) ;
 QName       = Ident { "." Ident } ;
 
-TopDecl     = Type Ident ( "(" [ Params ] ")" ( Block | ";" )
+TopDecl     = ClassDecl | InterfaceDecl
+            | Type Ident ( "(" [ Params ] ")" ( Block | ";" )
                          | [ "=" Expr ] ";" ) ;
+
+ClassDecl     = "class" Ident [ ":" Ident { "," Ident } ] "{" { ClassMember } "}" ;
+InterfaceDecl = "interface" Ident "{" { InterfaceMethod } "}" ;
+ClassMember   = [ "override" ] ( CtorDecl | MethodDecl | FieldDecl ) ;
+CtorDecl      = "this" "(" [ Params ] ")" Block ;
+MethodDecl    = Type Ident "(" [ Params ] ")" ( Block | ";" ) ;
+FieldDecl     = Type Ident [ "=" Expr ] ";" ;
+InterfaceMethod = Type Ident "(" [ Params ] ")" ";" ;
 
 Params      = Param { "," Param } ;
 Param       = [ "global" ] Type Ident [ "=" Expr ] ;
@@ -26,7 +35,7 @@ TypeName    = "void" | "bool" | "char" | "byte" | "ubyte" | "short"
             | "double" | "real" | "string" | "json" | "size_t" | "auto"
             | "int8" | "int16" | "int32" | "int64"
             | "uint8" | "uint16" | "uint32" | "uint64"
-            | "float32" | "float64"
+            | "float32" | "float64" | "fifo" | "quantic"
             | Ident ;                     (* tipo definido pelo usuário *)
 
 Stmt        = Block
@@ -78,8 +87,9 @@ Postfix     = Primary { "(" [ Args ] ")"
                       | "." Ident
                       | "++" | "--" } ;
 Primary     = IntLit | FloatLit | StringLit | CharLit
-            | "true" | "false" | "null"
+            | "true" | "false" | "null" | "all"
             | "new" Ident { "." Ident } "(" [ Args ] ")"
+            | "this" | "super"
             | Ident
             | "__time__" | "__os__" | "__cpu__" | "__file__" | "__line__"
             | "__me__"

@@ -1,0 +1,30 @@
+string pegaFifo() {
+    fifo f = "retornado";
+    return f;
+}
+
+void main() {
+    fifo variavel = "foo 0101010101010 bar";
+    writeln(variavel);
+    writeln("[", variavel, "]");
+
+    fifo b = pegaFifo();
+    writeln(b);
+    writeln("[", b, "]");
+
+    quantic q = all;
+    if (q == true) { writeln("all==true"); }
+    if (q == false) { writeln("all==false"); }
+
+    quantic f = false;
+    if (f == true) { writeln("f==true"); } else { writeln("f!=true"); }
+
+    try {
+        string big = "";
+        for (int i = 0; i < 120; i++) { big = big ~ "0123456789"; }
+        fifo y = big;
+        writeln("no");
+    } catch (Exception e) {
+        writeln(e.message);
+    }
+}

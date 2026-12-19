@@ -1,0 +1,38 @@
+import std.stdio;
+
+interface Falavel {
+    void falar();
+}
+
+class Animal {
+    string nome;
+
+    this(string nome) {
+        this.nome = nome;
+    }
+
+    string falar() {
+        return this.nome ~ "?";
+    }
+}
+
+class Gato : Animal, Falavel {
+    this(string nome) {
+        super(nome);
+    }
+
+    override string falar() {
+        return this.nome ~ " diz miau";
+    }
+
+    string quem() {
+        return super.falar();
+    }
+}
+
+void main() {
+    auto g = new Gato("Mimi");
+    writeln(g.falar());
+    writeln(g.quem());
+    writeln(g.nome);
+}

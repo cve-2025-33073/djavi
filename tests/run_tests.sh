@@ -79,9 +79,9 @@ expect_error "texto sem aspas de fechamento" "$DJAVI" "$OUT/texto_aberto.dj" -o 
 printf 'int main() {\n    writeln("{$foo");\n}\n' >"$OUT/interp_aberta.dj"
 expect_error "interpolacao sem fechar" "$DJAVI" "$OUT/interp_aberta.dj" -o "$OUT/x"
 
-printf 'class Pessoa {}\nint main() { return 0; }\n' >"$OUT/classe_d.dj"
+printf 'struct Pessoa { int x; }\nint main() { return 0; }\n' >"$OUT/struct_d.dj"
 expect_error "palavra reservada D reconhecida com erro claro" \
-    "$DJAVI" "$OUT/classe_d.dj" -o "$OUT/x"
+    "$DJAVI" "$OUT/struct_d.dj" -o "$OUT/x"
 
 echo "== Testes de linkagem dinamica/estatica =="
 if "$DJAVI" "$ROOT/tests/cases/hello.dj" -o "$OUT/hello_dynamic" \
