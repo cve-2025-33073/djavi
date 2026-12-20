@@ -975,6 +975,13 @@ tests/            casos de teste e script de testes
 docs/             documentação da linguagem
 ```
 
+## Anotações
+
+O Djavi aceita anotações no estilo Java, com `@` seguido de um nome. A primeira
+disponível é `@safe`, aplicada à função ou método imediatamente seguinte e com
+efeito apenas nele. Ela impõe limites de segurança em operações de entrada,
+rede, arquivos e strings.
+
 ## Limitações desta versão (0.10.0)
 
 O Djavi já é útil e gera programas reais, mas ainda é um subconjunto. Ainda

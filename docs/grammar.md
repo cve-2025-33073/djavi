@@ -14,13 +14,16 @@ AliasType   = Type
 GroupFile   = "group" QName ( ";" | "{" { TopDecl } "}" ) ;
 QName       = Ident { "." Ident } ;
 
-TopDecl     = ClassDecl | InterfaceDecl
-            | Type Ident ( "(" [ Params ] ")" ( Block | ";" )
-                         | [ "=" Expr ] ";" ) ;
+TopDecl       = ClassDecl | InterfaceDecl
+              | [ Annotation ] FuncDecl | [ Annotation ] GlobalVarDecl ;
+FuncDecl      = Type Ident "(" [ Params ] ")" ( Block | ";" ) ;
+GlobalVarDecl = Type Ident [ "=" Expr ] ";" ;
+Annotation    = "@" Ident ;  (* Ident aqui usa somente letras *)
 
 ClassDecl     = "class" Ident [ ":" Ident { "," Ident } ] "{" { ClassMember } "}" ;
 InterfaceDecl = "interface" Ident "{" { InterfaceMethod } "}" ;
-ClassMember   = [ "override" ] ( CtorDecl | MethodDecl | FieldDecl ) ;
+ClassMember   = [ Annotation ] [ "override" ] ( CtorDecl | MethodDecl )
+              | FieldDecl ;
 CtorDecl      = "this" "(" [ Params ] ")" Block ;
 MethodDecl    = Type Ident "(" [ Params ] ")" ( Block | ";" ) ;
 FieldDecl     = Type Ident [ "=" Expr ] ";" ;

@@ -242,7 +242,7 @@ Token Lexer::next() {
         }
     }
 
-    static const std::string single = "+-*/%=<>!&|^~(){}[];,.:?";
+    static const std::string single = "+-*/%=<>!&|^~(){}[];,.:?@";
     if (single.find(c) != std::string::npos) {
         std::string op(1, get());
         return make(TokKind::Punct, op, sl, sc);

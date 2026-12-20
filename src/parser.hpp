@@ -39,6 +39,7 @@ private:
     void expect(const char* text, const std::string& friendlyMsg,
                 const std::string& hint = "");
     std::string expectIdent(const std::string& friendlyMsg);
+    std::string parseAnnotation();
     [[noreturn]] void fail(const std::string& msg,
                            const std::string& hint = "") const;
 

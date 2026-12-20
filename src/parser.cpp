@@ -61,6 +61,19 @@ std::string Parser::expectIdent(const std::string& friendlyMsg) {
     return advance().text;
 }
 
+std::string Parser::parseAnnotation() {
+    expect("@", "erro interno: esperava '@'");
+    if (cur().kind != TokKind::Identifier || cur().text.empty())
+        fail("esperava o nome da anotacao depois de '@'",
+             "Use somente letras, como em @safe.");
+    for (unsigned char c : cur().text) {
+        if (!std::isalpha(c))
+            fail("o nome da anotacao so pode conter letras",
+                 "Use somente letras, como em @safe.");
+    }
+    return advance().text;
+}
+
 void Parser::fail(const std::string& msg, const std::string& hint) const {
     throw DjError(msg, cur().line, cur().col, hint);
 }
@@ -245,13 +258,35 @@ Program Parser::parseProgram() {
 }
 
 DeclPtr Parser::parseTopDecl() {
-    if (check("import")) return parseImport();
-    if (check("alias")) return parseAlias();
-    if (check("class")) return parseClass();
-    if (check("interface")) return parseInterface();
+    bool safeAnnotation = false;
+    if (check("@")) {
+        std::string ann = parseAnnotation();
+        if (ann != "safe")
+            fail("anotacao '@" + ann + "' nao e suportada", "No momento a anotacao suportada e @safe.");
+        safeAnnotation = true;
+    }
 
-    if (check("group") || check("module"))
+    if (check("import")) {
+        if (safeAnnotation) fail("@safe so pode ser usada antes de uma funcao ou metodo");
+        return parseImport();
+    }
+    if (check("alias")) {
+        if (safeAnnotation) fail("@safe so pode ser usada antes de uma funcao ou metodo");
+        return parseAlias();
+    }
+    if (check("class")) {
+        if (safeAnnotation) fail("@safe so pode ser usada antes de uma funcao ou metodo");
+        return parseClass();
+    }
+    if (check("interface")) {
+        if (safeAnnotation) fail("@safe so pode ser usada antes de uma funcao ou metodo");
+        return parseInterface();
+    }
+
+    if (check("group") || check("module")) {
+        if (safeAnnotation) fail("@safe so pode ser usada antes de uma funcao ou metodo");
         fail("um group dentro de outro grupo deve usar chaves: group nome { ... }");
+    }
 
     if (cur().kind == TokKind::Identifier && isDKeyword(cur().text) &&
         !isTypeKeyword(cur().text)) {
@@ -269,8 +304,11 @@ DeclPtr Parser::parseTopDecl() {
 
     if (check("(")) {
         FuncDecl* f = parseFunction(ret, name, line, col);
+        f->isSafe = safeAnnotation;
         return DeclPtr(f);
     }
+    if (safeAnnotation)
+        fail("@safe so pode ser usada antes de uma funcao ou metodo");
     return parseGlobalVar(ret, name, line, col);
 }
 
@@ -416,6 +454,14 @@ DeclPtr Parser::parseClass() {
 
     expect("{", "esperava '{' para abrir a classe '" + d->name + "'");
     while (!atEnd() && !check("}")) {
+        bool isSafe = false;
+        if (check("@")) {
+            std::string ann = parseAnnotation();
+            if (ann != "safe")
+                fail("anotacao '@" + ann + "' nao e suportada", "No momento a anotacao suportada e @safe.");
+            isSafe = true;
+        }
+
         bool isOverride = false;
         if (check("override")) { isOverride = true; advance(); }
 
@@ -428,6 +474,7 @@ DeclPtr Parser::parseClass() {
             f->col = tt.col;
             f->isMethod = true;
             f->isConstructor = true;
+            f->isSafe = isSafe;
             expect("(", "esperava '(' depois de 'this'");
             if (!check(")")) {
                 for (;;) {
@@ -456,8 +503,10 @@ DeclPtr Parser::parseClass() {
             auto f = std::unique_ptr<FuncDecl>(parseFunction(t, name, line, col));
             f->isMethod = true;
             f->isOverride = isOverride;
+            f->isSafe = isSafe;
             d->methods.push_back(std::move(f));
         } else {
+            if (isSafe) fail("@safe so pode ser usada antes de uma funcao ou metodo");
             if (isOverride) fail("'override' so pode ser usado em metodos");
             FieldDecl fd;
             fd.type = t;

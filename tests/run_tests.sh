@@ -83,6 +83,14 @@ printf 'struct Pessoa { int x; }\nint main() { return 0; }\n' >"$OUT/struct_d.dj
 expect_error "palavra reservada D reconhecida com erro claro" \
     "$DJAVI" "$OUT/struct_d.dj" -o "$OUT/x"
 
+printf '@safe2\nint main() { return 0; }\n' >"$OUT/anotacao_numero.dj"
+expect_error "nome de anotacao com numero" \
+    "$DJAVI" "$OUT/anotacao_numero.dj" -o "$OUT/x"
+
+printf '@foo\nint main() { return 0; }\n' >"$OUT/anotacao_desconhecida.dj"
+expect_error "anotacao desconhecida" \
+    "$DJAVI" "$OUT/anotacao_desconhecida.dj" -o "$OUT/x"
+
 echo "== Testes de linkagem dinamica/estatica =="
 if "$DJAVI" "$ROOT/tests/cases/hello.dj" -o "$OUT/hello_dynamic" \
     >"$OUT/dynamic.log" 2>&1; then

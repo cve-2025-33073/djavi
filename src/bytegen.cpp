@@ -475,6 +475,7 @@ bc::FunctionInfo FnCompiler::info() const {
     f.localCount = nextSlot_;
     f.byRef = byRef_;
     f.hasBody = hasBody_;
+    f.isSafe = sym_ && sym_->decl && sym_->decl->isSafe;
     f.code = code_;
     return f;
 }

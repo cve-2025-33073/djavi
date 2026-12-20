@@ -67,6 +67,15 @@ std::string g_selfPath;
 
 // Contexto da requisicao web em andamento (nulo fora do modo web).
 djavi::WebRequest* g_web = nullptr;
+thread_local bool g_djaviSafe = false;
+
+struct SafeFlagGuard {
+    bool previous;
+    explicit SafeFlagGuard(bool enabled) : previous(g_djaviSafe) {
+        g_djaviSafe = enabled;
+    }
+    ~SafeFlagGuard() { g_djaviSafe = previous; }
+};
 
 struct Value;
 using Cell = std::shared_ptr<Value>;
@@ -1118,6 +1127,15 @@ HttpResponse httpGetPlain(const std::string& host, int port,
         int n = static_cast<int>(::recv(s, buf, sizeof(buf), 0));
         if (n > 0) {
             raw.append(buf, static_cast<std::size_t>(n));
+            if (g_djaviSafe && raw.size() > 50 * 1024 * 1024) {
+#ifdef _WIN32
+                closesocket(s);
+#else
+                ::close(s);
+#endif
+                runtimeError("Modo @safe: getJson() buffer excedeu o limite de 50 megabytes (recebido: " +
+                             std::to_string(raw.size()) + " bytes).");
+            }
         } else if (n == 0) {
             break;
         } else if (socketInterrupted()) {
@@ -1168,7 +1186,14 @@ HttpResponse httpsGetCurl(const std::string& url) {
 
     std::string out;
     char buf[4096];
-    while (std::fgets(buf, sizeof(buf), pipe)) out += buf;
+    while (std::fgets(buf, sizeof(buf), pipe)) {
+        out += buf;
+        if (g_djaviSafe && out.size() > 50 * 1024 * 1024) {
+            DJAVI_PCLOSE(pipe);
+            runtimeError("Modo @safe: getJson() buffer excedeu o limite de 50 megabytes (recebido: " +
+                         std::to_string(out.size()) + " bytes).");
+        }
+    }
     DJAVI_PCLOSE(pipe);
 
     std::size_t p = out.rfind(marker);
@@ -1528,7 +1553,7 @@ std::string jsonNavigate(const JVal& root, const std::string& path) {
     return jsonScalarText(*cur);
 }
 
-Value getJsonValue(const std::string& url, const std::string& path) {
+Value getJsonValue(const std::string& url, const std::string& path, bool safeMode=false) {
     std::string scheme, host, reqPath;
     int port = 0;
     if (!parseUrl(url, scheme, host, port, reqPath))
@@ -1539,6 +1564,9 @@ Value getJsonValue(const std::string& url, const std::string& path) {
     Value out = Value::string("");
     out.status = resp.status;
     if (resp.body.empty()) return out;
+    if (safeMode && resp.body.size() > 50 * 1024 * 1024)
+        runtimeError("Modo @safe: getJson() buffer excedeu o limite de 50 megabytes (recebido: " +
+                     std::to_string(resp.body.size()) + " bytes).");
 
     try {
         JsonParser parser(resp.body);
@@ -1664,7 +1692,7 @@ void sendText(Object& obj, const std::string& text) {
     }
 }
 
-std::string receiveText(Object& obj, bool oneLine) {
+std::string receiveText(Object& obj, bool oneLine, std::size_t safeMax = 0) {
     if (obj.host.empty() && obj.fd == DJAVI_INVALID_SOCKET) acceptClient(obj);
     if (obj.fd == DJAVI_INVALID_SOCKET) connectObject(obj);
 
@@ -1675,11 +1703,25 @@ std::string receiveText(Object& obj, bool oneLine) {
         if (n > 0) {
             if (oneLine) {
                 for (int i = 0; i < n; ++i) {
-                    if (buf[i] == '\n') return out;
+                    if (buf[i] == '\n') {
+                        if (safeMax > 0 && out.size() > safeMax)
+                            runtimeError("Modo @safe: receiveLine() excedeu o limite de " +
+                                         std::to_string(safeMax) + " bytes (recebido: " +
+                                         std::to_string(out.size()) + " bytes).");
+                        return out;
+                    }
                     out.push_back(buf[i]);
+                    if (safeMax > 0 && out.size() > safeMax)
+                        runtimeError("Modo @safe: receiveLine() excedeu o limite de " +
+                                     std::to_string(safeMax) + " bytes (recebido: " +
+                                     std::to_string(out.size()) + " bytes).");
                 }
             } else {
                 out.append(buf, static_cast<std::size_t>(n));
+                if (safeMax > 0 && out.size() > safeMax)
+                    runtimeError("Modo @safe: receive() excedeu o limite de " +
+                                 std::to_string(safeMax) + " bytes (recebido: " +
+                                 std::to_string(out.size()) + " bytes).");
             }
         } else if (n == 0) {
             break;
@@ -1690,6 +1732,10 @@ std::string receiveText(Object& obj, bool oneLine) {
                          socketErrorText());
         }
     }
+    if (safeMax > 0 && out.size() > safeMax)
+        runtimeError("Modo @safe: receive() excedeu o limite de " +
+                     std::to_string(safeMax) + " bytes (recebido: " +
+                     std::to_string(out.size()) + " bytes).");
     return out;
 }
 
@@ -2253,6 +2299,13 @@ void requireWeb(const std::string& who) {
                      "com: djavi --web <porta>");
 }
 
+static void safeNativeLimit(std::size_t got, std::size_t maxBytes, const std::string& what) {
+    if (g_djaviSafe && got > maxBytes)
+        runtimeError("Modo @safe: " + what + " excedeu o limite de " +
+                     std::to_string(maxBytes) + " bytes (recebido: " +
+                     std::to_string(got) + " bytes).");
+}
+
 Value nativeCall(const std::string& name, const std::vector<Value>& args) {
     if (name == "md5") {
         checkArgs(args, 1, 1, "md5");
@@ -2281,17 +2334,23 @@ Value nativeCall(const std::string& name, const std::vector<Value>& args) {
         requireWeb("getCookie");
         std::string cookieName = argString(args, 0, "getCookie");
         auto it = g_web->cookies.find(cookieName);
-        return Value::string(it == g_web->cookies.end() ? "" : it->second);
+        std::string out = it == g_web->cookies.end() ? "" : it->second;
+        safeNativeLimit(out.size(), 1024, "getCookie() retorno");
+        return Value::string(std::move(out));
     }
     if (name == "webGet") {
         checkArgs(args, 1, 1, "webGet");
         requireWeb("webGet");
         std::string field = argString(args, 0, "webGet");
+        std::string out;
         auto p = g_web->get.find(field);
-        if (p != g_web->get.end()) return Value::string(p->second);
-        auto q = g_web->post.find(field);
-        if (q != g_web->post.end()) return Value::string(q->second);
-        return Value::string("");
+        if (p != g_web->get.end()) out = p->second;
+        else {
+            auto q = g_web->post.find(field);
+            if (q != g_web->post.end()) out = q->second;
+        }
+        safeNativeLimit(out.size(), 400, "webGet() retorno");
+        return Value::string(std::move(out));
     }
     if (name == "webGetFile") {
         checkArgs(args, 1, 1, "webGetFile");
@@ -2302,6 +2361,7 @@ Value nativeCall(const std::string& name, const std::vector<Value>& args) {
             auto arr = std::make_shared<Array>();
             return Value::array(std::move(arr));
         }
+        safeNativeLimit(it->second.size(), 8 * 1024 * 1024, "webGetFile() retorno");
         return bytesToArrayValue(it->second);
     }
     if (name == "uniform") {
@@ -2409,7 +2469,15 @@ Value nativeCall(const std::string& name, const std::vector<Value>& args) {
     }
     if (name == "readText" || name == "std.file.read") {
         checkArgs(args, 1, 1, "readText");
-        return Value::string(readWholeFile(argString(args, 0, "readText")));
+        std::string path = argString(args, 0, "readText");
+        if (g_djaviSafe) {
+            std::error_code ec;
+            auto n = fs::file_size(path, ec);
+            if (!ec) safeNativeLimit(n, 50 * 1024 * 1024, "readText() arquivo");
+        }
+        std::string text = readWholeFile(path);
+        safeNativeLimit(text.size(), 50 * 1024 * 1024, "readText() retorno");
+        return Value::string(std::move(text));
     }
     if (name == "writeText" || name == "std.file.write") {
         checkArgs(args, 2, 2, "writeText");
@@ -2529,6 +2597,19 @@ public:
 
         std::vector<Value> mainArgs;
         if (program.entryPassArgs) {
+            const auto& mainFn = program.functions[program.entry];
+            if (mainFn.isSafe) {
+                if (argc > 50)
+                    runtimeError("Modo @safe: args excedeu o limite de 50 elementos (recebido: " +
+                                 std::to_string(argc) + ").");
+                for (int i = 0; i < argc; ++i) {
+                    std::string s = argv[i] ? argv[i] : "";
+                    if (s.size() > 400)
+                        runtimeError("Modo @safe: args[" + std::to_string(i) +
+                                     "] excedeu o limite de 400 bytes (recebido: " +
+                                     std::to_string(s.size()) + " bytes).");
+                }
+            }
             auto arr = std::make_shared<Array>();
             for (int i = 0; i < argc; ++i)
                 arr->items.push_back(makeCell(Value::string(argv[i] ? argv[i] : "")));
@@ -2565,6 +2646,7 @@ private:
         std::vector<Cell> slots;
         std::string className;
         std::string methodName;
+        bool safe = false;
     };
 
     struct Handler {
@@ -2673,7 +2755,36 @@ private:
         return v;
     }
 
-    void push(Value v) { stack_.push_back(std::move(v)); }
+    void push(Value v) {
+        if (!frames_.empty() && frames_.back().safe && v.kind == Value::Kind::String)
+            safeLimit(v.s.size(), 4024, "string");
+        stack_.push_back(std::move(v));
+    }
+
+    bool inSafe() const { return !frames_.empty() && frames_.back().safe; }
+
+    void safeLimit(std::size_t got, std::size_t maxBytes, const std::string& what) {
+        if (inSafe() && got > maxBytes)
+            runtimeError("Modo @safe: " + what + " excedeu o limite de " +
+                         std::to_string(maxBytes) + " bytes (recebido: " +
+                         std::to_string(got) + " bytes).");
+    }
+
+    void safeLimitAlways(std::size_t got, std::size_t maxBytes, const std::string& what) {
+        if (got > maxBytes)
+            runtimeError("Modo @safe: " + what + " excedeu o limite de " +
+                         std::to_string(maxBytes) + " bytes (recebido: " +
+                         std::to_string(got) + " bytes).");
+    }
+
+    void safeString(const std::string& s, const std::string& what = "string") {
+        safeLimit(s.size(), 4024, what);
+    }
+
+    void pushStringSafe(std::string s, std::size_t maxBytes, const std::string& what) {
+        safeLimit(s.size(), maxBytes, what);
+        push(Value::string(std::move(s)));
+    }
 
     void pushFrame(std::uint32_t id, const std::vector<Value>& args) {
         if (id >= program_->functions.size())
@@ -2688,6 +2799,7 @@ private:
         fr.funcIndex = id;
         fr.argc = args.size();
         fr.stackBase = stack_.size();
+        fr.safe = fn.isSafe;
         // detect method frame name Class.method#arity
         {
             const std::string& nm = fn.name;
@@ -3074,6 +3186,7 @@ private:
             if (ref.kind != Value::Kind::Ref || !ref.ref)
                 runtimeError("atribuicao para um alvo invalido");
             Value n = normalize(v);
+            if (inSafe() && n.kind == Value::Kind::String) safeString(n.s, "string");
             *ref.ref = n;
             push(n);
             break;
@@ -3297,7 +3410,15 @@ private:
         case Op::JsonGet: {
             Value path = pop();
             Value url = pop();
-            push(getJsonValue(toString(url), toString(path)));
+            Value jv;
+            {
+                SafeFlagGuard guard(inSafe());
+                jv = getJsonValue(toString(url), toString(path), inSafe());
+            }
+            if (inSafe() && jv.kind == Value::Kind::String && jv.s.size() > 2024)
+                runtimeError("Modo @safe: getJson() retorno excedeu o limite de 2024 bytes (recebido: " +
+                             std::to_string(jv.s.size()) + " bytes).");
+            push(std::move(jv));
             break;
         }
         case Op::JsonStatus: {
@@ -3315,6 +3436,9 @@ private:
                 runtimeError("Ops! Para a entrada no modo web apenas use funções que recebam GET e POST!");
             std::string line;
             if (std::getline(std::cin, line)) line += '\n';
+            if (inSafe() && line.size() > 1024)
+                runtimeError("Modo @safe: readln() excedeu o limite de 1024 bytes (recebido: " +
+                             std::to_string(line.size()) + " bytes).");
             push(Value::string(std::move(line)));
             break;
         }
@@ -3543,7 +3667,12 @@ private:
             std::vector<Value> args(argc);
             for (std::uint32_t i = 0; i < argc; ++i)
                 args[argc - 1 - i] = pop();
-            push(nativeCall(program_->strings[nameIdx], args));
+            Value nv;
+            {
+                SafeFlagGuard guard(inSafe());
+                nv = nativeCall(program_->strings[nameIdx], args);
+            }
+            push(std::move(nv));
             break;
         }
         case Op::ThreadSleep: {
@@ -3722,12 +3851,24 @@ Value VM::invokeObject(const Value& receiver, const std::string& method,
         if (method == "readln") {
             std::string line;
             if (std::getline(*obj.stream, line)) line += '\n';
+            if (inSafe() && line.size() > 2024)
+                runtimeError("Modo @safe: File.readln() excedeu o limite de 2024 bytes (recebido: " +
+                             std::to_string(line.size()) + " bytes).");
             return Value::string(std::move(line));
         }
         if (method == "readText" || method == "read") {
+            if (inSafe()) {
+                std::error_code ec;
+                auto n = fs::file_size(obj.path, ec);
+                if (!ec) safeLimit(n, 50 * 1024 * 1024, "File.readText() arquivo");
+            }
             std::ostringstream ss;
             ss << obj.stream->rdbuf();
-            return Value::string(ss.str());
+            std::string text = ss.str();
+            if (inSafe() && text.size() > 50 * 1024 * 1024)
+                runtimeError("Modo @safe: File.readText() excedeu o limite de 50 megabytes (recebido: " +
+                             std::to_string(text.size()) + " bytes).");
+            return Value::string(std::move(text));
         }
         if (method == "eof")
             return Value::boolean(obj.stream->eof());
@@ -3759,10 +3900,14 @@ Value VM::invokeObject(const Value& receiver, const std::string& method,
             sendText(obj, argString(args, 0, "sendLine") + "\n");
             return Value::null();
         }
-        if (method == "receive")
-            return Value::string(receiveText(obj, false));
-        if (method == "receiveLine")
-            return Value::string(receiveText(obj, true));
+        if (method == "receive") {
+            std::string out = receiveText(obj, false, inSafe() ? 2024 : 0);
+            return Value::string(std::move(out));
+        }
+        if (method == "receiveLine") {
+            std::string out = receiveText(obj, true, inSafe() ? 2024 : 0);
+            return Value::string(std::move(out));
+        }
         if (method == "close") {
             closeObject(obj);
             return Value::null();
@@ -3856,6 +4001,9 @@ Value VM::invokeObject(const Value& receiver, const std::string& method,
                 runtimeError("Ops! Clausula para MySQL tem erro e não segue o padrão SQL, formule melhor!");
             }
             std::string out = r.out;
+            if (inSafe() && out.size() > 8 * 1024 * 1024)
+                runtimeError("Modo @safe: MySQL query() excedeu o limite de 8 megabytes (recebido: " +
+                             std::to_string(out.size()) + " bytes).");
             std::size_t avail = approxMemAvailable();
             if (avail != static_cast<std::size_t>(-1) && out.size() > avail) {
                 runtimeError("Ops! Você não tem tanta memória para suportar o resultado requerido do banco, banco gordo demais!");

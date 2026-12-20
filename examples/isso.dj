@@ -1,5 +1,4 @@
 void main(){
    string[string] frutas = ["maca": "Vermelha",  "banana": "Amarela", "uva": "Roxa"  ];
    writeln(frutas["uva"]);
-
 }

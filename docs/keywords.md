@@ -19,6 +19,7 @@ expandir o seu poder.
 | `this` | objeto | Referência ao objeto atual; `this(...)` define construtor. |
 | `super` | objeto | Acessa construtor/métodos da classe base. |
 | `override` | método | Indica que um método sobrescreve um método da base. |
+| `@safe` | anotação | Aplica limites de segurança à função ou método seguinte. |
 | `try` / `catch` / `finally` | erro | Executa código protegido, trata exceções e faz limpeza. |
 | `throw` | erro | Lança um objeto `Exception`. |
 | `global` | referência | Passa um parâmetro por referência (no lugar de `ref` do D). |
@@ -87,6 +88,19 @@ As formas `Typedef!Tipo` e `Typedef!(Tipo, valorPadrao, "nome")` do D são
 aceitas; o tipo-base é preservado e os metadados extras são ignorados.
 Nesta versão, `alias` cria nomes de tipos no escopo do módulo/group; aliases
 de símbolos/funções ainda não existem.
+
+## `@safe`
+
+Anotação no estilo Java escrita antes de uma função ou método. Ela afeta
+apenas a declaração imediatamente seguinte, impondo limites de segurança em
+entradas, rede, arquivos e strings.
+
+```d
+@safe
+void lerComCuidado() {
+    writeln(readln());
+}
+```
 
 ## `new`
 

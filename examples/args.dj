@@ -1,0 +1,7 @@
+void main(string[] args){
+   string a = args[0];
+   string b = args[1];
+   int tamanho = args.length;
+   writeln("Esse array tem {$tamanho} casas");
+   writeln("Argumento 1: {$a} ,  Argumento 2: {$b} ");
+}

@@ -144,6 +144,7 @@ struct FunctionInfo {
     std::uint32_t localCount = 0;
     std::vector<std::uint8_t> byRef;
     bool hasBody = false;
+    bool isSafe = false;
     std::vector<std::uint8_t> code;
 };
 
@@ -312,6 +313,7 @@ inline std::vector<std::uint8_t> serialize(const Program& p) {
         putU32(out, f.localCount);
         putBytes(out, f.byRef);
         putU8(out, f.hasBody ? 1 : 0);
+        putU8(out, f.isSafe ? 1 : 0);
         putBytes(out, f.code);
     }
 
@@ -369,6 +371,7 @@ inline Program deserialize(const std::uint8_t* data, std::size_t size) {
         f.localCount = r.u32();
         f.byRef = r.bytes();
         f.hasBody = r.u8() != 0;
+        f.isSafe = r.u8() != 0;
         f.code = r.bytes();
         p.functions.push_back(std::move(f));
     }

@@ -1,0 +1,23 @@
+@safe
+void seguro()
+{
+    string s = "";
+    for (int i = 0; i < 4025; ++i) s = s ~ "x";
+}
+
+void livre()
+{
+    string s = "";
+    for (int i = 0; i < 4025; ++i) s = s ~ "x";
+    writeln(s.length);
+}
+
+void main()
+{
+    try {
+        seguro();
+    } catch (Exception e) {
+        writeln(e.message);
+    }
+    livre();
+}

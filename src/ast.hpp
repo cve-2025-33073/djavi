@@ -267,6 +267,7 @@ struct FuncDecl : Decl {
     bool isMethod = false;
     bool isConstructor = false;
     bool isOverride = false;
+    bool isSafe = false;
 };
 
 struct GlobalVarDecl : Decl {
