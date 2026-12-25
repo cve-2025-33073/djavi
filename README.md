@@ -641,6 +641,32 @@ O status fica guardado no valor, então continua disponível depois de atribuir
 o resultado a uma variável. Em `https://`, o Djavi usa o programa `curl` do
 sistema para fazer a requisição.
 
+### Enviar JSON por POST: `putJson`
+
+`putJson(url, codigo, status)` envia um JSON por HTTP/HTTPS usando `POST`, com
+o cabeçalho `Content-Type: application/json`. É útil para webhooks e APIs.
+
+- `url`: endpoint que vai receber o JSON (ex.: `https://api.telegram.org/bot/sendMessage`).
+- `codigo`: variável/valor `json` (ou string) com o corpo a enviar.
+- `status`: variável `int` passada por referência (`global`), que recebe o
+  código HTTP da resposta (`200`, `400`, `401`, `403`, `404`, `429` etc.).
+
+A função devolve o corpo da resposta como string e fecha a conexão.
+
+```d
+import std.json;
+
+int codigo = 0;
+json corpo = "{\"chat_id\": \"123456789\", \"text\": \"Teste\", \"disable_notification\": true}";
+string resposta = putJson("https://api.telegram.org/bot/sendMessage", corpo, codigo);
+writeln(codigo);   // 200, 401, 404...
+writeln(resposta); // resposta JSON do servidor
+```
+
+Em `https://`, o Djavi usa o `curl` do sistema; em `http://` usa o cliente HTTP
+embutido na VM. O status também fica disponível no valor retornado com
+`.status()`.
+
 ### Arquivos: `File` e `std.file`
 
 Operações de arquivo são embutidas e não precisam de `import`:
@@ -1004,7 +1030,7 @@ int main() {
     return 0;
 }
 ```
-## Limitações desta versão (1.1.2)
+## Limitações desta versão (1.1.3)
 
 O Djavi já é útil e gera programas reais, mas ainda é um subconjunto. Ainda
 não existem, por exemplo:

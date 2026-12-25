@@ -405,6 +405,19 @@ writeln(idade.status()); // 200
   do sistema (`curl -sS -L`).
 - JSON inválido ou caminho inexistente devolve `""`, preservando o status.
 
+Para enviar JSON por POST (webhooks/APIs), use `putJson(url, codigo, status)`:
+
+```d
+int codigo = 0;
+json corpo = "{\"chat_id\": \"123\", \"text\": \"Oi\"}";
+string resp = putJson("https://api.telegram.org/bot/sendMessage", corpo, codigo);
+writeln(codigo); // 200, 400, 401, 403, 404, 429...
+```
+
+- Envia `POST` com `Content-Type: application/json`.
+- `status` recebe o código HTTP por referência (`global`).
+- Retorna o corpo da resposta e fecha a conexão.
+
 `system(comando)` executa um comando e devolve apenas a saída padrão. Se o
 comando não existir, devolve `""` sem imprimir mensagens de erro:
 

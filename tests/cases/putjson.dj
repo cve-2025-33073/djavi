@@ -1,0 +1,27 @@
+import std.json;
+
+void servidor(int porta) {
+    auto s = new TcpSocket("", porta);
+    string pedido = s.receive();
+    if (canFind(pedido, "POST /bot/sendMessage HTTP/1.1") &&
+        canFind(pedido, "Content-Type: application/json") &&
+        canFind(pedido, "\"chat_id\":\"123456789\"")) {
+        s.send("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{\"ok\":true,\"r\":1}");
+    } else {
+        s.send("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: 12\r\nConnection: close\r\n\r\n{\"ok\":false}");
+    }
+    s.close();
+}
+
+int main() {
+    int h = Thread.start(servidor(39831));
+    Thread.sleep(600);
+    int codigo = 0;
+    json corpo = "{\"chat_id\":\"123456789\",\"text\":\"This is a test from curl\",\"disable_notification\":true}";
+    string resposta = putJson("http://127.0.0.1:39831/bot/sendMessage", corpo, codigo);
+    writeln(codigo);
+    writeln(resposta);
+    writeln(resposta.status());
+    Thread.stop(h);
+    return 0;
+}

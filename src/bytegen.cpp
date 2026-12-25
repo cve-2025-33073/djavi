@@ -773,6 +773,17 @@ void FnCompiler::compileCall(const Call& c) {
             emit(bc::Op::JsonGet);
             return;
         }
+        if (name == "putJson") {
+            if (c.args.size() != 3)
+                error("putJson espera exatamente 3 argumentos (URL, json e status)",
+                      c.line, c.col,
+                      "Exemplo: string r = putJson(\"https://servidor/api\", corpo, codigo);");
+            compileLValue(*c.args[2]);
+            compileExpr(*c.args[0]);
+            compileExpr(*c.args[1]);
+            emit(bc::Op::JsonPut);
+            return;
+        }
         if (name == "readln") {
             if (!c.args.empty())
                 error("readln nao espera argumentos", c.line, c.col);

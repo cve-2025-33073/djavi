@@ -1519,6 +1519,159 @@ const JVal* jsonChild(const JVal& v, const std::string& key) {
     return nullptr;
 }
 
+
+HttpResponse httpPostPlain(const std::string& host, int port,
+                           const std::string& path, const std::string& body) {
+    ensureNetwork();
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* found = nullptr;
+    std::string portStr = std::to_string(port);
+    int rc = getaddrinfo(host.c_str(), portStr.c_str(), &hints, &found);
+    if (rc != 0)
+        runtimeError("putJson: nao consegui resolver o host '" + host + "': " +
+                     gai_strerror(rc));
+
+    DJAVI_SOCKET s = DJAVI_INVALID_SOCKET;
+    for (addrinfo* a = found; a; a = a->ai_next) {
+        DJAVI_SOCKET cand =
+            ::socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+        if (cand == DJAVI_INVALID_SOCKET) continue;
+        if (::connect(cand, a->ai_addr, static_cast<int>(a->ai_addrlen)) == 0) {
+            s = cand;
+            break;
+        }
+#ifdef _WIN32
+        closesocket(cand);
+#else
+        ::close(cand);
+#endif
+    }
+    freeaddrinfo(found);
+    if (s == DJAVI_INVALID_SOCKET)
+        runtimeError("putJson: nao consegui conectar em '" + host + ":" +
+                     portStr + "'");
+
+    bool ipv6 = host.find(':') != std::string::npos;
+    std::string request = "POST " + path + " HTTP/1.1\r\nHost: ";
+    request += ipv6 ? "[" + host + "]" : host;
+    if ((port != 80 && port != 443) || ipv6)
+        request += ":" + portStr;
+    request += "\r\nUser-Agent: Djavi\r\nAccept: application/json\r\n"
+               "Content-Type: application/json\r\nContent-Length: " +
+               std::to_string(body.size()) +
+               "\r\nConnection: close\r\n\r\n";
+    request += body;
+
+    const char* p = request.data();
+    std::size_t left = request.size();
+    while (left > 0) {
+        int chunk = static_cast<int>(std::min<std::size_t>(left, 1 << 20));
+        int n = static_cast<int>(::send(s, p, chunk, 0));
+        if (n <= 0) {
+            if (n < 0 && socketInterrupted()) continue;
+#ifdef _WIN32
+            closesocket(s);
+#else
+            ::close(s);
+#endif
+            runtimeError("putJson: falha ao enviar a requisicao: " +
+                         socketErrorText());
+        }
+        p += n;
+        left -= static_cast<std::size_t>(n);
+    }
+#ifdef _WIN32
+    shutdown(s, SD_SEND);
+#else
+    shutdown(s, SHUT_WR);
+#endif
+
+    std::string raw;
+    char buf[4096];
+    for (;;) {
+        int n = static_cast<int>(::recv(s, buf, sizeof(buf), 0));
+        if (n > 0) {
+            raw.append(buf, static_cast<std::size_t>(n));
+            if (g_djaviSafe && raw.size() > 50 * 1024 * 1024) {
+#ifdef _WIN32
+                closesocket(s);
+#else
+                ::close(s);
+#endif
+                runtimeError("Modo @safe: putJson() buffer excedeu o limite de 50 megabytes (recebido: " +
+                             std::to_string(raw.size()) + " bytes).");
+            }
+        } else if (n == 0) {
+            break;
+        } else if (socketInterrupted()) {
+            continue;
+        } else {
+#ifdef _WIN32
+            closesocket(s);
+#else
+            ::close(s);
+#endif
+            runtimeError("putJson: falha ao receber a resposta: " +
+                         socketErrorText());
+        }
+    }
+#ifdef _WIN32
+    closesocket(s);
+#else
+    ::close(s);
+#endif
+
+    HttpResponse resp;
+    std::size_t headerEnd = raw.find("\r\n\r\n");
+    std::string head =
+        headerEnd == std::string::npos ? raw : raw.substr(0, headerEnd);
+    std::string respBody =
+        headerEnd == std::string::npos ? std::string() : raw.substr(headerEnd + 4);
+
+    std::size_t sp = head.find(' ');
+    if (sp != std::string::npos) resp.status = std::atoi(head.c_str() + sp + 1);
+    if (lowerCopy(head).find("transfer-encoding: chunked") != std::string::npos)
+        respBody = decodeChunked(respBody);
+    resp.body = std::move(respBody);
+    return resp;
+}
+
+HttpResponse httpsPostCurl(const std::string& url, const std::string& body) {
+    HttpResponse resp;
+    const std::string marker = "__DJAVI_STATUS_MARKER__";
+#ifdef _WIN32
+    std::string cmd = "curl -sS -L --max-time 60 -X POST -H \"Content-Type: application/json\" --data " +
+                      shellQuoteArg(body) + " -w \"" + marker +
+                      "%{http_code}\" " + shellQuoteArg(url) + " 2>NUL";
+#else
+    std::string cmd = "curl -sS -L --max-time 60 -X POST -H 'Content-Type: application/json' --data " +
+                      shellQuoteArg(body) + " -w '" + marker +
+                      "%{http_code}' " + shellQuoteArg(url) + " 2>/dev/null";
+#endif
+    FILE* pipe = DJAVI_POPEN(cmd.c_str(), "r");
+    if (!pipe) return resp;
+
+    std::string out;
+    char buf[4096];
+    while (std::fgets(buf, sizeof(buf), pipe)) {
+        out += buf;
+        if (g_djaviSafe && out.size() > 50 * 1024 * 1024) {
+            DJAVI_PCLOSE(pipe);
+            runtimeError("Modo @safe: putJson() buffer excedeu o limite de 50 megabytes (recebido: " +
+                         std::to_string(out.size()) + " bytes).");
+        }
+    }
+    DJAVI_PCLOSE(pipe);
+
+    std::size_t p = out.rfind(marker);
+    if (p == std::string::npos) return resp;
+    resp.status = std::atoi(out.c_str() + p + marker.size());
+    resp.body = out.substr(0, p);
+    return resp;
+}
+
 std::string jsonNavigate(const JVal& root, const std::string& path) {
     std::string p = stripCopy(path);
     if (p.empty()) return jsonScalarText(root);
@@ -1581,6 +1734,23 @@ Value getJsonValue(const std::string& url, const std::string& path, bool safeMod
     } catch (const VmException&) {
         out.s = "";
     }
+    return out;
+}
+
+Value putJsonValue(const std::string& url, const std::string& body, bool safeMode=false) {
+    std::string scheme, host, reqPath;
+    int port = 0;
+    if (!parseUrl(url, scheme, host, port, reqPath))
+        runtimeError("putJson: URL invalida '" + url + "'");
+
+    if (safeMode && body.size() > 50 * 1024 * 1024)
+        runtimeError("Modo @safe: putJson() envio excedeu o limite de 50 megabytes (recebido: " +
+                     std::to_string(body.size()) + " bytes).");
+
+    HttpResponse resp = (scheme == "https") ? httpsPostCurl(url, body)
+                                             : httpPostPlain(host, port, reqPath, body);
+    Value out = Value::string(resp.body);
+    out.status = resp.status;
     return out;
 }
 
@@ -3518,6 +3688,24 @@ private:
             }
             if (inSafe() && jv.kind == Value::Kind::String && jv.s.size() > 2024)
                 runtimeError("Modo @safe: getJson() retorno excedeu o limite de 2024 bytes (recebido: " +
+                             std::to_string(jv.s.size()) + " bytes).");
+            push(std::move(jv));
+            break;
+        }
+        case Op::JsonPut: {
+            Value body = pop();
+            Value url = pop();
+            Value statusRef = pop();
+            if (statusRef.kind != Value::Kind::Ref || !statusRef.ref)
+                runtimeError("putJson: o argumento 'status' precisa ser uma variavel (global/ref)");
+            Value jv;
+            {
+                SafeFlagGuard guard(inSafe());
+                jv = putJsonValue(toString(url), toString(body), inSafe());
+            }
+            *statusRef.ref = Value::integer(static_cast<std::int64_t>(jv.status));
+            if (inSafe() && jv.kind == Value::Kind::String && jv.s.size() > 2024)
+                runtimeError("Modo @safe: putJson() retorno excedeu o limite de 2024 bytes (recebido: " +
                              std::to_string(jv.s.size()) + " bytes).");
             push(std::move(jv));
             break;

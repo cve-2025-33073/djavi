@@ -136,6 +136,7 @@ enum class Op : std::uint8_t {
     QuanticAll,
     ToFifo,
     ToQuantic,
+    JsonPut,
 };
 
 struct FunctionInfo {
