@@ -641,6 +641,22 @@ O status fica guardado no valor, então continua disponível depois de atribuir
 o resultado a uma variável. Em `https://`, o Djavi usa o programa `curl` do
 sistema para fazer a requisição.
 
+### Ler JSON local: `getJsonLocal`
+
+`getJsonLocal(json, caminho)` lê um valor de um JSON já guardado em variável
+(ou passado direto), sem fazer HTTP. O caminho usa a mesma navegação do
+`getJson`: `root` é o objeto raiz, `.` entra em campos e `[n]` acessa índices
+(começando em `0`).
+
+```d
+json codigo = "{\"nome\":\"Aroldo\",\"casadocom\":{\"nome\":\"Maria Vanessa\",\"bolsas\":[{\"nome\":\"luidiviton\"},{\"nome\":\"gucci\"}]}}";
+writeln(getJsonLocal(codigo, "root.nome"));                     // Aroldo
+writeln(getJsonLocal(codigo, "root.casadocom.bolsas[1].nome")); // gucci
+writeln(getJsonLocal("{\"nome\":\"Ricardo\",\"cor\":\"Pardo\"}", "root.cor")); // Pardo
+```
+
+JSON inválido ou caminho inexistente devolve `""`.
+
 ### Enviar JSON por POST: `putJson`
 
 `putJson(url, codigo, status)` envia um JSON por HTTP/HTTPS usando `POST`, com

@@ -1,0 +1,10 @@
+void main(){
+   int status = 0;
+   // Crie substitua 242424:AAFegaSTZ8xScq-o39XqRr4EU pelo seu proprio token da API do telegram
+   string urlRaizToken="https://api.telegram.org/bot242424:AAFegaSTZ8xScq-o39XqRr4EU/";
+   string chatId="1734487991";
+   string mensagem="Olá pessoal!";
+   string ordem="sendMessage";
+   json codigoJson="{\"chat_id\": \"{$chatId}\", \"text\": \"{$mensagem}\",\"disable_notification\": true}";
+   string recebi = putJson(urlRaizToken ~ ordem, codigoJson, status); // Envia o json e recebe outro
+}

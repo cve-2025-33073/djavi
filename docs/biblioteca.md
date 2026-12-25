@@ -405,6 +405,9 @@ writeln(idade.status()); // 200
   do sistema (`curl -sS -L`).
 - JSON inválido ou caminho inexistente devolve `""`, preservando o status.
 
+`getJsonLocal(json, caminho)` faz a mesma navegação em um JSON local (string/variável),
+sem HTTP: `getJsonLocal(codigo, "root.casadocom.bolsas[1].nome")`.
+
 Para enviar JSON por POST (webhooks/APIs), use `putJson(url, codigo, status)`:
 
 ```d

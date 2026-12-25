@@ -1754,6 +1754,22 @@ Value putJsonValue(const std::string& url, const std::string& body, bool safeMod
     return out;
 }
 
+Value getJsonLocalValue(const std::string& jsonText, const std::string& path, bool safeMode=false) {
+    Value out = Value::string("");
+    if (jsonText.empty()) return out;
+    if (safeMode && jsonText.size() > 50 * 1024 * 1024)
+        runtimeError("Modo @safe: getJsonLocal() entrada excedeu o limite de 50 megabytes (recebido: " +
+                     std::to_string(jsonText.size()) + " bytes).");
+    try {
+        JsonParser parser(jsonText);
+        JVal root = parser.parse();
+        out.s = jsonNavigate(root, path);
+    } catch (const VmException&) {
+        out.s = "";
+    }
+    return out;
+}
+
 void setupListener(Object& obj) {
     ensureNetwork();
     DJAVI_SOCKET s = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -3706,6 +3722,20 @@ private:
             *statusRef.ref = Value::integer(static_cast<std::int64_t>(jv.status));
             if (inSafe() && jv.kind == Value::Kind::String && jv.s.size() > 2024)
                 runtimeError("Modo @safe: putJson() retorno excedeu o limite de 2024 bytes (recebido: " +
+                             std::to_string(jv.s.size()) + " bytes).");
+            push(std::move(jv));
+            break;
+        }
+        case Op::JsonGetLocal: {
+            Value path = pop();
+            Value jsonText = pop();
+            Value jv;
+            {
+                SafeFlagGuard guard(inSafe());
+                jv = getJsonLocalValue(toString(jsonText), toString(path), inSafe());
+            }
+            if (inSafe() && jv.kind == Value::Kind::String && jv.s.size() > 2024)
+                runtimeError("Modo @safe: getJsonLocal() retorno excedeu o limite de 2024 bytes (recebido: " +
                              std::to_string(jv.s.size()) + " bytes).");
             push(std::move(jv));
             break;

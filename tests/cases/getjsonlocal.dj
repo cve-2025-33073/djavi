@@ -1,0 +1,11 @@
+int main() {
+    json codigo = "{\"nome\":\"Aroldo\",\"idade\":26,\"sapato\":42,\"cor\":\"moreno\",\"casadocom\":{\"nome\":\"Maria Vanessa\",\"idade\":25,\"bolsas\":[{\"nome\":\"luidiviton\"},{\"nome\":\"gucci\"},{\"nome\":\"prada\"}]}}";
+    writeln(getJsonLocal(codigo, "root.sapato"));
+    writeln(getJsonLocal(codigo, "root.casadocom.bolsas[1].nome"));
+    writeln(getJsonLocal(codigo, "root.casadocom.bolsas[0].nome"));
+    writeln(getJsonLocal(codigo, "root.casadocom.nome"));
+    writeln(getJsonLocal(codigo, "root.nome"));
+    string valor = getJsonLocal("{\"nome\":\"Ricardo\", \"cor\":\"Pardo\", \"idade\":90}", "root.cor");
+    writeln(valor);
+    return 0;
+}

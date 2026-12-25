@@ -784,6 +784,16 @@ void FnCompiler::compileCall(const Call& c) {
             emit(bc::Op::JsonPut);
             return;
         }
+        if (name == "getJsonLocal") {
+            if (c.args.size() != 2)
+                error("getJsonLocal espera exatamente 2 argumentos (json e caminho)",
+                      c.line, c.col,
+                      "Exemplo: string v = getJsonLocal(codigo, \"root.nome\");");
+            compileExpr(*c.args[0]);
+            compileExpr(*c.args[1]);
+            emit(bc::Op::JsonGetLocal);
+            return;
+        }
         if (name == "readln") {
             if (!c.args.empty())
                 error("readln nao espera argumentos", c.line, c.col);

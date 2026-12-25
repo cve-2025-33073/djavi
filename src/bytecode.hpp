@@ -137,6 +137,7 @@ enum class Op : std::uint8_t {
     ToFifo,
     ToQuantic,
     JsonPut,
+    JsonGetLocal,
 };
 
 struct FunctionInfo {
