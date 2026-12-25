@@ -1,0 +1,6 @@
+void main(){
+   Samba smb = new Samba("192.168.1.9", "Administrator", "Senha123");
+   string[] lista = smb.list("/");
+   string primeiro = lista[0];
+   writeln("Primeiro item compartilhado no servidor é {$primeiro}");
+}
