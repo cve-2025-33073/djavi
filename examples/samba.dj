@@ -1,5 +1,0 @@
-void main(){
-   Samba smb = new Samba("192.168.1.9", "nyx", "ruaolga");
-   string[] lista = smb.list("/");
-   writeln(lista[0]);
-}
