@@ -144,7 +144,8 @@ std::string joinName(const std::string& prefix, const std::string& name) {
 }
 
 bool isBuiltinObjectName(const std::string& name) {
-    return name == "File" || name == "TcpSocket" || name == "Exception";
+    return name == "File" || name == "TcpSocket" || name == "Exception" ||
+           name == "Samba";
 }
 
 bool isObjectFieldName(const std::string& name) {

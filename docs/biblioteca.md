@@ -2,7 +2,7 @@
 
 Este guia cobre os recursos prontos do Djavi: importação de arquivos/pastas,
 arrays associativos, strings, arquivos, sockets TCP, exceções, threads,
-variáveis de ambiente, JSON remoto, MySQL, comandos do sistema e o modo web
+variáveis de ambiente, JSON remoto, MySQL, Samba (SMB/CIFS), comandos do sistema e o modo web
 (`djavi --web`).
 
 > Autor: JavaNunes Rosenberg `<javanunes@gmail.com>` — 05/12/2026 — GPLv2
@@ -539,3 +539,46 @@ void main(){
   símbolos/funções ainda não existem.
 - O `import` já carrega arquivos e pastas inteiras; os recursos de linguagem
   acima precisam ser implementados antes de serem importados.
+
+## 18. Samba (SMB/CIFS)
+
+Classe embutida para acessar compartilhamentos Samba/Windows pela rede (usa
+`smbclient` do sistema, como o MySQL usa o cliente `mysql/mariadb`).
+
+```d
+import std.stdio;
+
+int main() {
+    // host, usuario, senha (gera excecao se nao conectar)
+    Samba smb = new Samba("192.168.1.10", "John", "12345678");
+
+    // "/" lista os compartilhamentos (sharenames) da raiz
+    string[] fs = smb.list("/");
+    writeln(fs[0]); // ex.: /C$
+
+    // lista um diretorio/compartilhamento
+    string[] etc = smb.list("/C$/Windows/System32/Drivers/etc");
+    writeln(etc[0]); // ex.: /C$/Windows/System32/Drivers/etc/host
+
+    // baixa arquivo remoto para o diretorio atual
+    smb.get("/C$/Windows/System32/Drivers/etc/host");
+
+    // copia arquivo local para destino remoto
+    smb.copy("/tmp/texto.txt", "/C$/temp/");
+
+    // remove arquivo remoto
+    smb.delete("/C$/Windows/System32/Drivers/etc/host");
+
+    smb.close();
+    return 0;
+}
+```
+
+Notas:
+- `list("/")` retorna compartilhamentos como `/Nome`.
+- `get(remoto)` salva no diretório atual com o nome base do arquivo remoto.
+- `copy(local, remoto)` envia arquivo local; se `remoto` terminar com `/`,
+  usa o nome do arquivo local.
+- Erros de conexão/operação geram exceção (`try/catch`).
+
+## Dicas

@@ -982,7 +982,29 @@ disponível é `@safe`, aplicada à função ou método imediatamente seguinte e
 efeito apenas nele. Ela impõe limites de segurança em operações de entrada,
 rede, arquivos e strings.
 
-## Limitações desta versão (0.10.0)
+
+## Samba (compartilhamentos Windows/Linux)
+
+O Djavi pode navegar em compartilhamentos SMB/CIFS (Samba/Windows) pela classe
+`Samba`. Ela usa o cliente `smbclient` do sistema.
+
+```d
+import std.stdio;
+
+int main() {
+    Samba smb = new Samba("192.168.1.10", "John", "12345678");
+    string[] fs = smb.list("/");          // lista compartilhamentos
+    writeln(fs[0]);                        // /C$
+    string[] etc = smb.list("/C$/Windows/System32/Drivers/etc");
+    writeln(etc[0]);                       // .../host
+    smb.get("/C$/Windows/System32/Drivers/etc/host"); // baixa para o dir atual
+    smb.copy("/tmp/texto.txt", "/C$/temp/");          // envia arquivo local
+    smb.delete("/C$/Windows/System32/Drivers/etc/host");
+    smb.close();
+    return 0;
+}
+```
+## Limitações desta versão (1.1.2)
 
 O Djavi já é útil e gera programas reais, mas ainda é um subconjunto. Ainda
 não existem, por exemplo:

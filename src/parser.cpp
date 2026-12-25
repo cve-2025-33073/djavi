@@ -743,12 +743,25 @@ StmtPtr Parser::parseStatement() {
     if (check("try")) return parseTry();
     if (check("throw")) return parseThrow();
     if (check("delete")) {
+        // "delete" tambem pode ser nome de metodo (ex.: smb.delete(...)).
+        // Se a expressao apos delete for uma chamada, tratamos como expr stmt.
+        int save = pos_;
+        match("delete");
+        ExprPtr target = parseExpression();
+        if (dynamic_cast<const Call*>(target.get())) {
+            expect(";", "esperava ';' depois da chamada");
+            auto es = std::make_unique<ExprStmt>();
+            es->line = sl;
+            es->col = sc;
+            es->expr = std::move(target);
+            return es;
+        }
         auto s = std::make_unique<DeleteStmt>();
         s->line = sl;
         s->col = sc;
-        match("delete");
-        s->target = parseExpression();
+        s->target = std::move(target);
         expect(";", "esperava ';' depois de 'delete'");
+        (void)save;
         return s;
     }
     if (check("return")) return parseReturn();

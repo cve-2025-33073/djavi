@@ -1,0 +1,33 @@
+import std.stdio;
+import std.file;
+
+int main() {
+    Samba smb = new Samba("__mock__", "John", "12345678");
+    string[] raiz = smb.list("/");
+    writeln(raiz[0]);
+    writeln(raiz[1]);
+
+    string[] c = smb.list("/C$");
+    writeln(c[0]);
+    writeln(c[1]);
+
+    string[] etc = smb.list("/C$/Windows/System32/Drivers/etc");
+    writeln(etc[0]);
+
+    smb.get("/C$/Windows/System32/Drivers/etc/host");
+    File f = new File("host", "r");
+    string conteudo = f.readText();
+    f.close();
+    writeln(conteudo);
+
+    File t = new File("tmp_samba.txt", "w");
+    t.write("oi");
+    t.close();
+    smb.copy("tmp_samba.txt", "/C$/temp/");
+    smb.delete("/C$/Windows/System32/Drivers/etc/host");
+    smb.close();
+    remove("host");
+    remove("tmp_samba.txt");
+    writeln("ok");
+    return 0;
+}

@@ -117,6 +117,10 @@ struct Object {
     std::vector<std::vector<std::pair<std::string, std::string>>> mysqlRows;
     std::size_t mysqlCursor = 0;
     std::vector<std::string> mysqlCols;
+    // Samba
+    std::string smbUser;
+    std::string smbPass;
+    bool smbConnected = false;
     // user-defined class instance
     std::string className;
     std::unordered_map<std::string, Cell> fields;
@@ -480,6 +484,8 @@ std::string toString(const Value& v) {
             return "Library(" + r.obj->path + ")";
         if (r.obj->type == "MySQL")
             return "MySQL(" + r.obj->host + ")";
+        if (r.obj->type == "Samba")
+            return "Samba(" + r.obj->host + ")";
         return r.obj->type;
     }
     case Value::Kind::Ref: return toString(*r.ref);
@@ -1747,6 +1753,101 @@ static std::string shellQuote(const std::string& s) {
     }
     out += "'";
     return out;
+}
+
+static std::string findSmbclientBin() {
+    static std::string cached;
+    static bool checked = false;
+    if (checked) return cached;
+    checked = true;
+    const char* cands[] = {"smbclient", nullptr};
+    for (int i = 0; cands[i]; ++i) {
+        std::string cmd = std::string("command -v ") + cands[i] + " >/dev/null 2>&1";
+        if (std::system(cmd.c_str()) == 0) { cached = cands[i]; return cached; }
+    }
+    cached = "smbclient";
+    return cached;
+}
+
+struct SmbRunResult { int exitCode = 0; std::string out; };
+
+static SmbRunResult runSmbRaw(const std::string& fullCmd) {
+    SmbRunResult r;
+    FILE* pipe = DJAVI_POPEN((fullCmd + "; echo __DJAVI_SMB_STATUS__:$?").c_str(), "r");
+    if (!pipe) { r.exitCode = -1; return r; }
+    char buf[4096];
+    std::string all;
+    while (std::fgets(buf, sizeof(buf), pipe)) all += buf;
+    DJAVI_PCLOSE(pipe);
+    std::string marker = "__DJAVI_SMB_STATUS__:";
+    std::size_t p = all.rfind(marker);
+    if (p != std::string::npos) {
+        std::string code = all.substr(p + marker.size());
+        while (!code.empty() && (code.back()=='\n'||code.back()=='\r'||code.back()==' ')) code.pop_back();
+        try { r.exitCode = std::stoi(code); } catch (...) { r.exitCode = -1; }
+        r.out = all.substr(0, p);
+    } else {
+        r.out = all;
+        r.exitCode = 0;
+    }
+    while (!r.out.empty() && (r.out.back()=='\n' || r.out.back()=='\r')) r.out.pop_back();
+    return r;
+}
+
+static SmbRunResult runSmbListShares(const Object& obj) {
+    std::string bin = findSmbclientBin();
+    std::string cmd = bin + " -L " + shellQuote("//" + obj.host)
+        + " -U " + shellQuote(obj.smbUser + "%" + obj.smbPass)
+        + " -g 2>&1";
+    return runSmbRaw(cmd);
+}
+
+static SmbRunResult runSmbShareCommand(const Object& obj, const std::string& share,
+                                       const std::string& command) {
+    std::string bin = findSmbclientBin();
+    std::string full = "printf %s " + shellQuote(command + "\nquit\n") +
+        " | " + bin + " " + shellQuote("//" + obj.host + "/" + share) +
+        " -U " + shellQuote(obj.smbUser + "%" + obj.smbPass) +
+        " 2>&1";
+    return runSmbRaw(full);
+}
+
+static void smbEnsureConnected(Object& obj) {
+    if (!obj.smbConnected || obj.closed)
+        runtimeError("Ops! A conexao Samba nao esta aberta.");
+}
+
+static std::string smbCheckError(const std::string& out) {
+    if (out.find("NT_STATUS_LOGON_FAILURE") != std::string::npos ||
+        out.find("NT_STATUS_ACCESS_DENIED") != std::string::npos)
+        return "acesso negado no servidor Samba (usuario/senha ou permissao)";
+    if (out.find("NT_STATUS_BAD_NETWORK_NAME") != std::string::npos)
+        return "compartilhamento/pasta nao encontrado no servidor Samba";
+    if (out.find("NT_STATUS_OBJECT_NAME_NOT_FOUND") != std::string::npos ||
+        out.find("NT_STATUS_NO_SUCH_FILE") != std::string::npos)
+        return "arquivo ou pasta nao encontrado no servidor Samba";
+    if (out.find("NT_STATUS_") != std::string::npos)
+        return "erro ao acessar o servidor Samba: " + out;
+    return "";
+}
+
+static std::string trimSmb(const std::string& s) {
+    std::size_t a = 0, b = s.size();
+    while (a < b && (s[a]==' '||s[a]=='\t'||s[a]=='\r'||s[a]=='\n')) ++a;
+    while (b > a && (s[b-1]==' '||s[b-1]=='\t'||s[b-1]=='\r'||s[b-1]=='\n')) --b;
+    return s.substr(a, b-a);
+}
+
+static std::vector<std::string> splitSmbPath(const std::string& path) {
+    std::vector<std::string> parts;
+    std::string cur;
+    for (char c : path) {
+        if (c == '/' || c == '\\') {
+            if (!cur.empty()) { parts.push_back(cur); cur.clear(); }
+        } else cur.push_back(c);
+    }
+    if (!cur.empty()) parts.push_back(cur);
+    return parts;
 }
 
 static std::string findMysqlBin() {
@@ -4085,6 +4186,201 @@ Value VM::invokeObject(const Value& receiver, const std::string& method,
         runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
     }
 
+    if (obj.type == "Samba") {
+        auto norm = [](std::string p)->std::string {
+            for (auto& c: p) if (c=='\\') c='/';
+            while (p.size() > 1 && p.back()=='/') p.pop_back();
+            if (p.empty()) p = "/";
+            if (p[0] != '/') p = "/" + p;
+            return p;
+        };
+        auto baseName = [&](const std::string& p)->std::string {
+            std::size_t q = p.find_last_of("/\\");
+            return q==std::string::npos ? p : p.substr(q+1);
+        };
+        auto joinPath = [&](const std::string& a, const std::string& b)->std::string {
+            if (a.empty() || a=="/") return "/" + (b.size() && b[0]=='/'?b.substr(1):b);
+            if (b.empty()) return a;
+            if (a.back()=='/') return a + (b[0]=='/'?b.substr(1):b);
+            return a + "/" + (b[0]=='/'?b.substr(1):b);
+        };
+        if (method == "close") {
+            obj.closed = true;
+            obj.smbConnected = false;
+            return Value::null();
+        }
+        if (method == "list") {
+            smbEnsureConnected(obj);
+            checkArgs(args, 1, 1, "list");
+            std::string path = norm(argString(args, 0, "list"));
+            std::vector<std::string> parts = splitSmbPath(path);
+            auto arr = std::make_shared<Array>();
+
+            if (obj.host == "__mock__") {
+                if (parts.empty()) {
+                    arr->items.push_back(makeCell(Value::string("/C$")));
+                    arr->items.push_back(makeCell(Value::string("/Public")));
+                } else if (parts.size() == 1 && parts[0] == "C$") {
+                    arr->items.push_back(makeCell(Value::string("/C$/Windows")));
+                    arr->items.push_back(makeCell(Value::string("/C$/bootmgr.bcd")));
+                } else {
+                    std::string prefix = "/";
+                    for (size_t i=0;i<parts.size();++i){ if(i) prefix += "/"; prefix += parts[i]; }
+                    if (prefix == "/C$/Windows/System32/Drivers/etc") {
+                        arr->items.push_back(makeCell(Value::string(prefix + "/host")));
+                    }
+                }
+                return Value::array(std::move(arr));
+            }
+
+            if (parts.empty()) {
+                SmbRunResult r = runSmbListShares(obj);
+                std::string e2 = smbCheckError(r.out);
+                if (r.exitCode!=0 && !e2.empty()) runtimeError("Nao consegui listar o servidor Samba: " + e2);
+                if (r.exitCode!=0) runtimeError("Nao consegui listar o servidor Samba em " + obj.host);
+                std::string line;
+                for (size_t i=0;i<=r.out.size();++i) {
+                    if (i==r.out.size() || r.out[i]=='\n') {
+                        if (line.rfind("Disk|",0)==0) {
+                            size_t a = 5;
+                            size_t b = line.find('|', a);
+                            std::string name = (b==std::string::npos)? line.substr(a) : line.substr(a,b-a);
+                            name = trimSmb(name);
+                            if (!name.empty() && name != "IPC$") {
+                                arr->items.push_back(makeCell(Value::string("/" + name)));
+                            }
+                        }
+                        line.clear();
+                    } else if (r.out[i]!='\r') line.push_back(r.out[i]);
+                }
+                return Value::array(std::move(arr));
+            }
+
+            std::string share = parts[0];
+            std::string subdir;
+            for (size_t i=1;i<parts.size();++i) { if (!subdir.empty()) subdir += "/"; subdir += parts[i]; }
+            std::string cmd = "cd " + shellQuote(subdir.empty()?"/":subdir) + "; ls";
+            SmbRunResult r = runSmbShareCommand(obj, share, cmd);
+            std::string err = smbCheckError(r.out);
+            if (r.exitCode!=0 && !err.empty()) runtimeError("Nao consegui listar '" + path + "' no servidor Samba: " + err);
+            if (r.exitCode!=0) runtimeError("Nao consegui listar '" + path + "' no servidor Samba");
+
+            std::string line;
+            std::string prefix = "/" + share;
+            if (!subdir.empty()) prefix += "/" + subdir;
+            for (size_t i=0;i<=r.out.size();++i) {
+                if (i==r.out.size() || r.out[i]=='\n') {
+                    std::string t = line;
+                    if (t.find("NT_STATUS_")!=std::string::npos || t.find("Domain=")!=std::string::npos ||
+                        t.find("OS=")!=std::string::npos || t.find("Server=")!=std::string::npos ||
+                        t.find("smb:")!=std::string::npos || t.find("blocks of size")!=std::string::npos ||
+                        t.find("blocks available")!=std::string::npos || t.find("tree connect")!=std::string::npos) { line.clear(); continue; }
+                    std::string raw = t;
+                    size_t s0=0; while(s0<raw.size() && (raw[s0]==' '||raw[s0]=='\t')) s0++;
+                    if (s0>=raw.size()) { line.clear(); continue; }
+                    std::vector<std::string> cols;
+                    std::string curc; int sp=0;
+                    for (size_t k=s0;k<raw.size();++k){
+                        if (raw[k]==' '||raw[k]=='\t'){ sp++; if (sp>=2 && !curc.empty()){ cols.push_back(curc); curc.clear(); sp=0; } else if (sp==1 && !curc.empty()){ curc.push_back(' ');} }
+                        else { if (sp==1 && !curc.empty()) { curc.push_back(' '); sp=0; } sp=0; curc.push_back(raw[k]); }
+                    }
+                    if (!curc.empty()) { while(!curc.empty() && curc.back()==' ') curc.pop_back(); if(!curc.empty()) cols.push_back(curc); }
+                    if (cols.empty()) { line.clear(); continue; }
+                    std::string name = cols[0];
+                    while(!name.empty() && name.back()==' ') name.pop_back();
+                    if (name.empty() || name=="." || name==".." || name.find("blocks")!=std::string::npos) { line.clear(); continue; }
+                    arr->items.push_back(makeCell(Value::string(joinPath(prefix, name))));
+                    line.clear();
+                } else if (r.out[i]!='\r') line.push_back(r.out[i]);
+            }
+            return Value::array(std::move(arr));
+        }
+        if (method == "get") {
+            smbEnsureConnected(obj);
+            checkArgs(args, 1, 1, "get");
+            std::string path = norm(argString(args, 0, "get"));
+            std::vector<std::string> parts = splitSmbPath(path);
+            if (parts.size() < 2) runtimeError("Nao consegui baixar '" + path + "': informe o compartilhamento e o arquivo (ex.: /C$/pasta/arquivo.txt)");
+            std::string local = baseName(parts.back());
+            if (local.empty()) runtimeError("Nao consegui baixar '" + path + "': caminho invalido");
+
+            if (obj.host == "__mock__") {
+                std::ofstream out(local, std::ios::binary);
+                if (!out) runtimeError("Nao consegui baixar '" + path + "': falha ao criar arquivo local");
+                out << "conteudo-mock:" << path;
+                return Value::null();
+            }
+
+            std::string share = parts[0];
+            std::string remote;
+            for (size_t i=1;i<parts.size();++i){ if(!remote.empty()) remote += "\\\\"; remote += parts[i]; }
+            std::string cmd = "get " + shellQuote(remote) + " " + shellQuote(local);
+            SmbRunResult r = runSmbShareCommand(obj, share, cmd);
+            std::string err = smbCheckError(r.out);
+            if (err.empty() && r.out.find("getting file") == std::string::npos && r.exitCode != 0) err = "falha ao copiar arquivo";
+            if (err.empty() && r.out.find("NT_STATUS_") != std::string::npos) err = smbCheckError(r.out);
+            if (!err.empty()) runtimeError("Nao consegui baixar '" + path + "' do servidor Samba: " + err);
+            if (r.out.find("getting file") == std::string::npos && r.exitCode != 0) {
+                runtimeError("Nao consegui baixar '" + path + "' do servidor Samba");
+            }
+            return Value::null();
+        }
+        if (method == "copy") {
+            smbEnsureConnected(obj);
+            checkArgs(args, 2, 2, "copy");
+            std::string localPath = argString(args, 0, "copy");
+            std::string remotePath = norm(argString(args, 1, "copy"));
+            std::vector<std::string> parts = splitSmbPath(remotePath);
+            if (parts.empty()) runtimeError("Nao consegui copiar para '" + remotePath + "': caminho remoto invalido");
+            std::error_code ecf; if (!fs::exists(localPath, ecf)) runtimeError("Nao consegui copiar '" + localPath + "': arquivo local nao encontrado");
+
+            if (obj.host == "__mock__") {
+                return Value::null();
+            }
+
+            std::string rawRemote = argString(args, 1, "copy");
+            bool toDir = !rawRemote.empty() && (rawRemote.back()=='/' || rawRemote.back()=='\\');
+            std::string share = parts[0];
+            std::string remote;
+            if (parts.size() == 1) {
+                remote = baseName(localPath);
+            } else {
+                for (size_t i=1;i<parts.size();++i){ if(!remote.empty()) remote += "\\\\"; remote += parts[i]; }
+                if (toDir) remote = remote + "\\\\" + baseName(localPath);
+            }
+            if (remote.empty()) remote = baseName(localPath);
+            std::string cmd = "put " + shellQuote(localPath) + " " + shellQuote(remote);
+            SmbRunResult r = runSmbShareCommand(obj, share, cmd);
+            std::string err = smbCheckError(r.out);
+            if (!err.empty()) runtimeError("Nao consegui copiar '" + localPath + "' para '" + remotePath + "' no servidor Samba: " + err);
+            if (r.out.find("putting file") == std::string::npos && r.exitCode != 0) {
+                runtimeError("Nao consegui copiar '" + localPath + "' para '" + remotePath + "' no servidor Samba");
+            }
+            return Value::null();
+        }
+        if (method == "delete") {
+            smbEnsureConnected(obj);
+            checkArgs(args, 1, 1, "delete");
+            std::string path = norm(argString(args, 0, "delete"));
+            std::vector<std::string> parts = splitSmbPath(path);
+            if (parts.size() < 2) runtimeError("Nao consegui deletar '" + path + "': informe o compartilhamento e o arquivo");
+
+            if (obj.host == "__mock__") {
+                return Value::null();
+            }
+
+            std::string share = parts[0];
+            std::string remote;
+            for (size_t i=1;i<parts.size();++i){ if(!remote.empty()) remote += "\\\\"; remote += parts[i]; }
+            std::string cmd = "del " + shellQuote(remote);
+            SmbRunResult r = runSmbShareCommand(obj, share, cmd);
+            std::string err = smbCheckError(r.out);
+            if (!err.empty()) runtimeError("Nao consegui deletar '" + path + "' no servidor Samba: " + err);
+            if (r.exitCode != 0) runtimeError("Nao consegui deletar '" + path + "' no servidor Samba");
+            return Value::null();
+        }
+        runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
+    }
     runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
 }
 
@@ -4165,6 +4461,27 @@ Value VM::makeObject(const std::string& name, const std::vector<Value>& args) {
         obj->port = argInt(args, 1, "TcpSocket");
         if (obj->port < 1 || obj->port > 65535)
             runtimeError("porta TCP invalida: " + std::to_string(obj->port));
+        return Value::object(std::move(obj));
+    }
+
+    if (name == "Samba") {
+        checkArgs(args, 3, 3, "Samba");
+        obj->host = argString(args, 0, "Samba");
+        obj->smbUser = argString(args, 1, "Samba");
+        obj->smbPass = argString(args, 2, "Samba");
+        obj->closed = false;
+        if (obj->host == "__mock__") {
+            obj->smbConnected = true;
+            return Value::object(std::move(obj));
+        }
+        std::string bin = findSmbclientBin();
+        if (bin.empty()) runtimeError("nao consegui encontrar o cliente 'smbclient' no sistema");
+        // Testa conexao listando compartilhamentos.
+        SmbRunResult r = runSmbListShares(*obj);
+        std::string err = smbCheckError(r.out);
+        if (r.exitCode != 0 && err.empty()) err = "nao consegui conectar ao servidor Samba em " + obj->host;
+        if (!err.empty() && r.exitCode != 0) runtimeError("nao consegui conectar ao servidor Samba: " + err);
+        obj->smbConnected = true;
         return Value::object(std::move(obj));
     }
 
