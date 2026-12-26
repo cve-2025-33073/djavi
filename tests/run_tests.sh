@@ -91,6 +91,22 @@ printf '@foo\nint main() { return 0; }\n' >"$OUT/anotacao_desconhecida.dj"
 expect_error "anotacao desconhecida" \
     "$DJAVI" "$OUT/anotacao_desconhecida.dj" -o "$OUT/x"
 
+printf 'int foo() {\n    int i = 1;\n    nops;\n}\nint main() { return 0; }\n' >"$OUT/sem_return.dj"
+expect_error "funcao com retorno declarado sem return" \
+    "$DJAVI" "$OUT/sem_return.dj" -o "$OUT/x"
+if grep -qF "O método específico foi projetado para retornar alguma coisa e você não o fez retornar!" "$OUT/last_error.log"; then
+    echo "  ok: mensagem exata de return ausente"
+    pass=$((pass + 1))
+else
+    echo "  FALHOU: mensagem de return ausente diferente"
+    cat "$OUT/last_error.log"
+    fail=$((fail + 1))
+fi
+
+printf 'int main() {\n    string nome = "";\n    nome == "Ricardo";\n    return 0;\n}\n' >"$OUT/comparacao_atribuicao.dj"
+expect_error "comparacao usada como atribuicao" \
+    "$DJAVI" "$OUT/comparacao_atribuicao.dj" -o "$OUT/x"
+
 echo "== Testes de linkagem dinamica/estatica =="
 if "$DJAVI" "$ROOT/tests/cases/hello.dj" -o "$OUT/hello_dynamic" \
     >"$OUT/dynamic.log" 2>&1; then

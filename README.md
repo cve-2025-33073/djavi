@@ -1046,7 +1046,35 @@ int main() {
     return 0;
 }
 ```
-## Limitações desta versão (1.1.3)
+
+## Arquivos de propriedades: `Properties`
+
+O Djavi lê e escreve arquivos de propriedades no estilo `/etc/samba/smb.conf`
+(sessões entre `[...]` e pares `chave = valor`), inspirado no
+`java.util.Properties`. O construtor recebe o caminho do arquivo (que precisa
+existir e ser acessível); `getProperty()` devolve o valor (ou `""` se não
+existir) e `setProperty()` altera ou cria a sessão/propriedade e salva o arquivo.
+
+```d
+import std.stdio;
+
+int main() {
+    Properties props = new Properties("/etc/samba/smb.conf");
+    writeln(props.getProperty("sessao2.valor1"));          // guest
+    writeln(props.getProperty("'sessao foo'.'os name'"));  // Windows NT
+    props.setProperty("sessao1.valor1", "pentagon.gov");
+    props.setProperty('sessao foo'.'os name', "Windows NT 6.1");
+    props.close();
+    return 0;
+}
+```
+
+Nomes com espaços são escritos entre aspas simples, separados por ponto. Por
+segurança: sessões têm de 1 a 64 caracteres, propriedades até 32 e valores até
+512; aspas simples, aspas duplas e `=` são proibidos nesses textos (exceção
+gerada caso contrário).
+
+## Limitações desta versão (1.2.0)
 
 O Djavi já é útil e gera programas reais, mas ainda é um subconjunto. Ainda
 não existem, por exemplo:
@@ -1067,8 +1095,8 @@ O `alias` já cria nomes de tipos no escopo do módulo/group, inclusive com as
 formas `Typedef!Tipo` e `Typedef!(Tipo, valorPadrao, "nome")`; aliases de
 símbolos/funções ainda não existem.
 
-`File`, `TcpSocket`, `Exception` e `MySQL` são objetos embutidos implementados
-na VM, não classes genéricas da linguagem. O `import` já carrega arquivos
+`File`, `TcpSocket`, `Exception`, `MySQL`, `Samba` e `Properties` são objetos
+embutidos implementados na VM, não classes genéricas da linguagem. O `import` já carrega arquivos
 `.dj` e pastas inteiras, mas as construções acima precisam ser implementadas
 no parser, no bytecode e na VM antes de poderem ser importadas. Elas serão
 adicionadas em fases, mantendo a filosofia: código-fonte simples, executáveis

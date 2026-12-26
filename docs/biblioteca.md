@@ -546,8 +546,8 @@ void main(){
 
 ## 13. Limitações atuais
 
-- `File`, `TcpSocket`, `Exception` e `MySQL` são objetos nativos embutidos, não
-  classes definidas pelo usuário.
+- `File`, `TcpSocket`, `Exception`, `MySQL`, `Samba` e `Properties` são objetos
+  nativos embutidos, não classes definidas pelo usuário.
 - Ainda não existem classes/structs genéricos, templates genéricos, enums,
   mixins, herança, múltiplos `catch` nem exceções personalizadas.
 - `alias` cria nomes de tipos no escopo do módulo/group, incluindo
@@ -596,5 +596,34 @@ Notas:
 - `copy(local, remoto)` envia arquivo local; se `remoto` terminar com `/`,
   usa o nome do arquivo local.
 - Erros de conexão/operação geram exceção (`try/catch`).
+
+## 19. Properties (arquivos no estilo smb.conf)
+
+Objeto embutido para ler e escrever arquivos de propriedades com sessões
+`[sessao]` e pares `chave = valor`, inspirado no `java.util.Properties`.
+
+```d
+import std.stdio;
+
+int main() {
+    Properties props = new Properties("/etc/samba/smb.conf");
+    string v1 = props.getProperty("sessao2.valor1");         // guest
+    string v2 = props.getProperty("'sessao foo'.'os name'"); // Windows NT
+    props.setProperty("sessao1.valor1", "pentagon.gov");
+    props.setProperty('sessao foo'.'os name', "Windows NT 6.1");
+    props.close();
+    return 0;
+}
+```
+
+- `new Properties(caminho)`: exige arquivo existente e acessível; caso contrário
+  gera exceção.
+- `getProperty(chave)`: usa `sessao.propriedade` (ou `'sessao'.'propriedade'`
+  quando há espaços); devolve `""` se não encontrar.
+- `setProperty(chave, valor)`: altera o valor ou cria sessão/propriedade no fim
+  do arquivo e salva; gera exceção se não puder escrever.
+- `close()`: encerra o uso do objeto.
+- Limites: sessão de 1 a 64 caracteres, propriedade até 32, valor até 512;
+  aspas simples/duplas e `=` são proibidos nesses textos, gerando exceção.
 
 ## Dicas

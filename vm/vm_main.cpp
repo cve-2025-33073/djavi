@@ -121,6 +121,15 @@ struct Object {
     std::string smbUser;
     std::string smbPass;
     bool smbConnected = false;
+    // Properties (arquivos no estilo /etc/samba/smb.conf)
+    struct PropLine {
+        enum class Kind { Section, Property, Other } kind = Kind::Other;
+        std::string section;
+        std::string key;
+        std::string value;
+        std::string raw;
+    };
+    std::vector<PropLine> propLines;
     // user-defined class instance
     std::string className;
     std::unordered_map<std::string, Cell> fields;
@@ -4129,6 +4138,127 @@ const djavi::bc::ClassInfo* VM::findClassInfo(const std::string& name) const {
     return &program_->classes[it->second];
 }
 
+const char* DJAVI_PROP_ERROR =
+    "Erro ao tentar ler ou escrever valor e sessão de proriedade em arquivos de propriedades, evite sinais estranhos e tente de novo!";
+
+std::string trimPropSpaces(const std::string& s) {
+    std::size_t a = 0, b = s.size();
+    while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) ++a;
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) --b;
+    return s.substr(a, b - a);
+}
+
+void validatePropText(const std::string& s, std::size_t maxLen, bool minOne) {
+    if ((minOne && s.empty()) || s.size() > maxLen ||
+        s.find('\'') != std::string::npos ||
+        s.find('"') != std::string::npos ||
+        s.find('=') != std::string::npos)
+        runtimeError(DJAVI_PROP_ERROR);
+}
+
+void loadPropLines(Object& obj, const std::string& path) {
+    std::ifstream in(path, std::ios::in);
+    if (!in)
+        runtimeError("nao consegui abrir o arquivo de propriedades '" + path +
+                     "' para leitura");
+    obj.propLines.clear();
+    std::string line;
+    std::string currentSection;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::string trimmed = trimPropSpaces(line);
+        if (trimmed.empty() || trimmed[0] == '#' || trimmed[0] == ';') {
+            Object::PropLine pl;
+            pl.kind = Object::PropLine::Kind::Other;
+            pl.raw = line;
+            obj.propLines.push_back(std::move(pl));
+            continue;
+        }
+        if (trimmed[0] == '[') {
+            std::size_t close = trimmed.find(']', 1);
+            if (close == std::string::npos) runtimeError(DJAVI_PROP_ERROR);
+            std::string section = trimPropSpaces(trimmed.substr(1, close - 1));
+            validatePropText(section, 64, true);
+            Object::PropLine pl;
+            pl.kind = Object::PropLine::Kind::Section;
+            pl.section = std::move(section);
+            obj.propLines.push_back(std::move(pl));
+            currentSection = obj.propLines.back().section;
+            continue;
+        }
+        std::size_t eq = trimmed.find('=');
+        if (eq == std::string::npos) {
+            Object::PropLine pl;
+            pl.kind = Object::PropLine::Kind::Other;
+            pl.raw = line;
+            obj.propLines.push_back(std::move(pl));
+            continue;
+        }
+        std::string key = trimPropSpaces(trimmed.substr(0, eq));
+        std::string value = trimPropSpaces(trimmed.substr(eq + 1));
+        validatePropText(currentSection, 64, true);
+        validatePropText(key, 32, true);
+        validatePropText(value, 512, false);
+        Object::PropLine pl;
+        pl.kind = Object::PropLine::Kind::Property;
+        pl.section = currentSection;
+        pl.key = std::move(key);
+        pl.value = std::move(value);
+        obj.propLines.push_back(std::move(pl));
+    }
+    if (in.bad())
+        runtimeError("falha ao ler o arquivo de propriedades '" + path + "'");
+}
+
+void savePropLines(Object& obj, const std::string& path) {
+    std::ofstream out(path, std::ios::out | std::ios::trunc);
+    if (!out)
+        runtimeError("nao consegui abrir o arquivo de propriedades '" + path +
+                     "' para escrita");
+    for (const auto& pl : obj.propLines) {
+        if (pl.kind == Object::PropLine::Kind::Section)
+            out << "[" << pl.section << "]\n";
+        else if (pl.kind == Object::PropLine::Kind::Property)
+            out << pl.key << " = " << pl.value << "\n";
+        else
+            out << pl.raw << "\n";
+        if (!out)
+            runtimeError("nao consegui escrever no arquivo de propriedades '" +
+                         path + "'");
+    }
+    out.flush();
+    if (!out)
+        runtimeError("nao consegui escrever no arquivo de propriedades '" +
+                     path + "'");
+}
+
+std::pair<std::string, std::string> parsePropKey(const std::string& key) {
+    auto readPart = [&](std::size_t& i) -> std::string {
+        if (i < key.size() && key[i] == '\'') {
+            ++i;
+            std::size_t start = i;
+            while (i < key.size() && key[i] != '\'') ++i;
+            if (i >= key.size()) runtimeError(DJAVI_PROP_ERROR);
+            std::string part = key.substr(start, i - start);
+            ++i;
+            return part;
+        }
+        std::size_t start = i;
+        while (i < key.size() && key[i] != '.') ++i;
+        return key.substr(start, i - start);
+    };
+    std::size_t i = 0;
+    std::string section = readPart(i);
+    if (i >= key.size() || key[i] != '.')
+        runtimeError("chave de propriedade invalida: use 'sessao.propriedade'");
+    ++i;
+    std::string prop = readPart(i);
+    if (i != key.size()) runtimeError(DJAVI_PROP_ERROR);
+    validatePropText(section, 64, true);
+    validatePropText(prop, 32, true);
+    return {section, prop};
+}
+
 Value VM::invokeObject(const Value& receiver, const std::string& method,
                    const std::vector<Value>& args) {
     Object& obj = requireObject(receiver, "objeto");
@@ -4599,6 +4729,63 @@ Value VM::invokeObject(const Value& receiver, const std::string& method,
         }
         runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
     }
+
+    if (obj.type == "Properties") {
+        if (obj.closed)
+            runtimeError("o objeto Properties '" + obj.path + "' ja esta fechado");
+        if (method == "close") {
+            checkArgs(args, 0, 0, "close");
+            obj.closed = true;
+            obj.propLines.clear();
+            return Value::null();
+        }
+        if (method == "getProperty") {
+            checkArgs(args, 1, 1, "getProperty");
+            auto key = parsePropKey(argString(args, 0, "getProperty"));
+            for (const auto& pl : obj.propLines) {
+                if (pl.kind == Object::PropLine::Kind::Property &&
+                    pl.section == key.first && pl.key == key.second)
+                    return Value::string(pl.value);
+            }
+            return Value::string("");
+        }
+        if (method == "setProperty") {
+            checkArgs(args, 2, 2, "setProperty");
+            auto key = parsePropKey(argString(args, 0, "setProperty"));
+            std::string value = argString(args, 1, "setProperty");
+            validatePropText(value, 512, false);
+            bool sectionFound = false;
+            bool propFound = false;
+            for (auto& pl : obj.propLines) {
+                if (pl.kind == Object::PropLine::Kind::Section &&
+                    pl.section == key.first)
+                    sectionFound = true;
+                if (pl.kind == Object::PropLine::Kind::Property &&
+                    pl.section == key.first && pl.key == key.second) {
+                    pl.value = value;
+                    propFound = true;
+                    break;
+                }
+            }
+            if (!propFound) {
+                if (!sectionFound) {
+                    Object::PropLine sec;
+                    sec.kind = Object::PropLine::Kind::Section;
+                    sec.section = key.first;
+                    obj.propLines.push_back(std::move(sec));
+                }
+                Object::PropLine pl;
+                pl.kind = Object::PropLine::Kind::Property;
+                pl.section = key.first;
+                pl.key = key.second;
+                pl.value = value;
+                obj.propLines.push_back(std::move(pl));
+            }
+            savePropLines(obj, obj.path);
+            return Value::null();
+        }
+        runtimeError("o metodo '." + method + "()' nao existe em Properties");
+    }
     runtimeError("Erro de interpolação quântica: Você tentou chamar um método ou objeto quântico, algo que não existe mas existe ao mesmo tempo em sua mente e não na hora em que eu fui medir ou usar!");
 }
 
@@ -4646,6 +4833,22 @@ Value VM::makeObject(const std::string& name, const std::vector<Value>& args) {
 
     if (name == "Exception") {
         if (!args.empty()) obj->message = toString(args[0]);
+        return Value::object(std::move(obj));
+    }
+
+    if (name == "Properties") {
+        checkArgs(args, 1, 1, "Properties");
+        obj->path = argString(args, 0, "Properties");
+        std::error_code ec;
+        if (!fs::is_regular_file(obj->path, ec))
+            runtimeError("nao consegui abrir o arquivo de propriedades '" +
+                         obj->path + "' para leitura");
+        if (inSafe()) {
+            auto n = fs::file_size(obj->path, ec);
+            if (!ec) safeLimit(n, 50 * 1024 * 1024, "Properties arquivo");
+        }
+        loadPropLines(*obj, obj->path);
+        obj->closed = false;
         return Value::object(std::move(obj));
     }
 

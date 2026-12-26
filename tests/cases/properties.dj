@@ -1,0 +1,30 @@
+import std.stdio;
+
+int main() {
+    string caminho = "tests/out/djavi_properties.conf";
+    auto ini = File(caminho, "w");
+    ini.writeln("[sessao1]");
+    ini.writeln("valor1 = nsa.gov");
+    ini.writeln("valor2 = yes");
+    ini.writeln("[sessao2]");
+    ini.writeln("valor1 = guest");
+    ini.writeln("valor2 = public");
+    ini.writeln("[sessao foo]");
+    ini.writeln("os name = Windows NT");
+    ini.close();
+
+    Properties props = new Properties(caminho);
+    writeln(props.getProperty("sessao2.valor1"));
+    writeln(props.getProperty("'sessao foo'.'os name'"));
+    writeln(props.getProperty("sessao9.valor1"));
+    props.setProperty("sessao1.valor1", "pentagon.gov");
+    props.setProperty('sessao foo'.'os name', "Windows NT 6.1");
+    props.setProperty("sessao3.nova", "criada");
+    writeln(props.getProperty("sessao1.valor1"));
+    writeln(props.getProperty("sessao3.nova"));
+    props.close();
+
+    writeln(readText(caminho).strip());
+    remove(caminho);
+    return 0;
+}

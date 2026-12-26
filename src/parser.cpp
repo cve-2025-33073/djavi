@@ -984,6 +984,21 @@ ExprPtr Parser::parsePrimary() {
     }
     if (t.kind == TokKind::CharLit) {
         advance();
+        if (check(".") && peekAt(1).kind == TokKind::CharLit) {
+            std::string key = "'" + t.text + "'";
+            while (check(".") && peekAt(1).kind == TokKind::CharLit) {
+                advance();
+                Token seg = advance();
+                key += ".'" + seg.text + "'";
+            }
+            auto e = std::make_unique<StringLit>();
+            e->line = t.line;
+            e->col = t.col;
+            StringLit::Part p;
+            p.text = std::move(key);
+            e->parts.push_back(std::move(p));
+            return e;
+        }
         auto e = std::make_unique<CharLit>(t.text);
         e->line = t.line;
         e->col = t.col;

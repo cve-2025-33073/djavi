@@ -1,0 +1,56 @@
+import std.stdio;
+
+int main() {
+    string msg = "Erro ao tentar ler ou escrever valor e sessão de proriedade em arquivos de propriedades, evite sinais estranhos e tente de novo!";
+    string caminho = "tests/out/djavi_properties_err.conf";
+    auto ini = File(caminho, "w");
+    ini.writeln("[sessao1]");
+    ini.writeln("valor1 = nsa.gov");
+    ini.close();
+
+    try {
+        Properties p = new Properties("tests/out/nao_existe_djavi.conf");
+        writeln("NAO");
+    } catch (Exception e) {
+        writeln(e.message.length > 0);
+    }
+
+    Properties props = new Properties(caminho);
+    try {
+        props.setProperty("sessao1.valor1", "a=b");
+        writeln("NAO");
+    } catch (Exception e) {
+        writeln(e.message == msg);
+    }
+    try {
+        props.setProperty("sessao1.valor1", "aspas \"duplas\"");
+        writeln("NAO");
+    } catch (Exception e) {
+        writeln(e.message == msg);
+    }
+    try {
+        props.setProperty("sessao1.0123456789012345678901234567890123", "x");
+        writeln("NAO");
+    } catch (Exception e) {
+        writeln(e.message == msg);
+    }
+    try {
+        writeln(props.getProperty("sessao1.valor=1"));
+    } catch (Exception e) {
+        writeln(e.message == msg);
+    }
+    props.close();
+
+    auto ruim = File(caminho, "w");
+    ruim.writeln("[sessao1]");
+    ruim.writeln("valor1 = a=b");
+    ruim.close();
+    try {
+        Properties p2 = new Properties(caminho);
+        writeln("NAO");
+    } catch (Exception e) {
+        writeln(e.message == msg);
+    }
+    remove(caminho);
+    return 0;
+}

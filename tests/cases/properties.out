@@ -1,0 +1,15 @@
+guest
+Windows NT
+
+pentagon.gov
+criada
+[sessao1]
+valor1 = pentagon.gov
+valor2 = yes
+[sessao2]
+valor1 = guest
+valor2 = public
+[sessao foo]
+os name = Windows NT 6.1
+[sessao3]
+nova = criada

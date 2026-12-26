@@ -145,7 +145,42 @@ std::string joinName(const std::string& prefix, const std::string& name) {
 
 bool isBuiltinObjectName(const std::string& name) {
     return name == "File" || name == "TcpSocket" || name == "Exception" ||
-           name == "Samba";
+           name == "Samba" || name == "Properties";
+}
+
+bool alwaysReturns(const Stmt& s) {
+    if (dynamic_cast<const ReturnStmt*>(&s) ||
+        dynamic_cast<const ThrowStmt*>(&s))
+        return true;
+    if (auto* b = dynamic_cast<const Block*>(&s)) {
+        for (const auto& st : b->stmts)
+            if (alwaysReturns(*st)) return true;
+        return false;
+    }
+    if (auto* i = dynamic_cast<const IfStmt*>(&s))
+        return i->elseS && alwaysReturns(*i->thenS) && alwaysReturns(*i->elseS);
+    if (auto* sw = dynamic_cast<const SwitchStmt*>(&s)) {
+        bool hasDefault = false;
+        for (const auto& c : sw->cases) {
+            if (!c.value) hasDefault = true;
+            bool ret = false;
+            for (const auto& st : c.stmts)
+                if (alwaysReturns(*st)) { ret = true; break; }
+            if (!ret) return false;
+        }
+        return hasDefault && !sw->cases.empty();
+    }
+    if (auto* t = dynamic_cast<const TryCatchStmt*>(&s)) {
+        bool tryRet = alwaysReturns(*t->tryBody);
+        bool catchRet = !t->catchBody || alwaysReturns(*t->catchBody);
+        return tryRet && catchRet;
+    }
+    return false;
+}
+
+bool isComparisonOp(const std::string& op) {
+    return op == "==" || op == "!=" || op == "<" || op == "<=" ||
+           op == ">" || op == ">=" || op == "in";
 }
 
 bool isObjectFieldName(const std::string& name) {
@@ -268,6 +303,7 @@ private:
     std::uint32_t paramCount_ = 0;
     std::vector<std::uint8_t> byRef_;
     bool hasBody_ = false;
+    bool mustReturnValue_ = false;
 
     struct LocalInfo { std::uint32_t slot=0; Type type; };
     std::vector<std::unordered_map<std::string, LocalInfo>> scopes_;
@@ -420,6 +456,9 @@ void FnCompiler::compileFunction() {
     const FuncDecl& f = *sym_->decl;
     prefix_ = sym_->prefix;
     const bool isMethod = f.isMethod;
+    Type retType = g_.resolveType(f.ret);
+    mustReturnValue_ = !f.isConstructor && !retType.empty() && !retType.isAuto &&
+                       retType.base != "auto" && retType.base != "void";
     paramCount_ = static_cast<std::uint32_t>(f.params.size()) + (isMethod ? 1 : 0);
     nextSlot_ = paramCount_;
     byRef_.assign(paramCount_, 0);
@@ -458,6 +497,10 @@ void FnCompiler::compileFunction() {
         emitU32(offset + i);
         bindLabel(skip);
     }
+
+    if (mustReturnValue_ && !alwaysReturns(*f.body))
+        error("O método específico foi projetado para retornar alguma coisa e você não o fez retornar!",
+              f.line, f.col);
 
     if (auto* b = dynamic_cast<const Block*>(f.body.get()))
         compileBlock(*b, true);
@@ -1416,6 +1459,12 @@ void FnCompiler::compileStmt(const Stmt& s) {
         return;
     }
     if (auto* e = dynamic_cast<const ExprStmt*>(&s)) {
+        if (auto* b = dynamic_cast<const Binary*>(e->expr.get())) {
+            if (isComparisonOp(b->op))
+                error("o operador '" + b->op +
+                          "' compara valores e nao atribui; use '=' para atribuir",
+                      b->line, b->col);
+        }
         compileExpr(*e->expr);
         emit(bc::Op::Pop);
         return;
@@ -1722,6 +1771,9 @@ void FnCompiler::compileStmt(const Stmt& s) {
         return;
     }
     if (auto* r = dynamic_cast<const ReturnStmt*>(&s)) {
+        if (!r->value && mustReturnValue_)
+            error("O método específico foi projetado para retornar alguma coisa e você não o fez retornar!",
+                  s.line, s.col);
         if (!activeHandlers_.empty()) {
             if (r->value)
                 compileExpr(*r->value);
