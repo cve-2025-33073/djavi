@@ -717,6 +717,48 @@ writeln(exists("nomes.txt"));
 remove("nomes.txt");
 ```
 
+### Arquivos de propriedades: no estilo smb.conf
+
+Você pode ler e escrever em arquivos de propriedades assim como ocorre em Java
+Digamos que o seu arquivo /etc/samba/smb.conf esteja com esse código dentro:
+
+[sessao1]<BR/>
+valor1 = nsa.gov<BR/>
+valor2 = yes<BR/>
+[sessao2]<BR/>
+valor1 = guest<BR/>
+valor2 = public<BR/>
+[sessao foo]<BR/>
+os name = Windows NT<BR/>
+
+Então, considerando-se o formato acima de arquivo, para lermos a propriedade "valor1" da "sessão2" deveremos escrever o seguinte código que tornará isso possível na linguagem Djavi através da classe `Properties`:
+
+```d
+// A classe Properties leva no construtor o nome do arquivo.
+Properties props = new Properties("/etc/samba/smb.conf");
+// Percorre entre sessões e valores usando pontos e retorna "guest"
+string valor = props.getProperty("sessao2.valor1");
+// Fecha o arquivo para leitura.
+props.close();
+```
+
+Caso o programador Djavi queira escrever/alterar um valor ou criá-lo, deverá usar o seguinte código levando
+o trecho de arquivo /etc/samba/smb.conf acima, o codigo abaixo será:
+
+```d
+// A classe Properties leva no construtor o nome do arquivo.
+Properties props = new Properties("/etc/samba/smb.conf");
+//Isso modifica o valor de "os name" da "sessao foo" de "Windows NT" para "Windows NT 6.1" e salva, se não tem, cria.
+props.setProperty('sessao foo'.'os name', "Windows NT 6.1");
+// Fecha o arquivo
+props.close();
+```
+
+Limites de segurança para escrita e leitura de arquivos de propriedades em Djavi: nome de sessão só poderá ter entre 1 e 64 caracteres, nome de propriedades só poderão ter no máximo 32 caracteres, valores
+de propriedades só poderão ter no máximo 512 caracteres, tanto nome de propriedade, como nome de sessão e valores não poderão contar aspas simples e duplas nem sinais de igualdade dentro de si.
+
+
+
 ### Abrindo socket TCP simples: `TcpSocket`
 
 `TcpSocket` é um objeto embutido. `new TcpSocket(host, porta)` apenas
