@@ -1,0 +1,49 @@
+/*
+  Uma coisa muito chata: sempre que troco entre KDE e Gnome no meu desktop
+  o dolphin fica como gerenciador de arquivos padrão, mesmo não estando sobre o
+  Plasma, então pra enganar, criei um app que ao perceber que está sob um desktop
+  específico, abre o gestor de arquivos mais adequado pra ele.
+*/
+
+void logs(string log){
+   File f = File("/tmp/dolphin_fake.log","a");
+   f.writeln(log);
+   f.close();
+}
+
+void main(string[] args){
+  string arg = "";
+  string comando = ""; 
+  // Le DESKTOP_SESSION=ubuntu-xorg para saber se esta rodando KDE ou Gnome
+  string desktop = environment.get("DESKTOP_SESSION");
+  writeln("Rodando desktop -> {$desktop}");
+
+
+  try{  
+    // Repassa o parametro passado pra arg e o informa
+    arg = args[1];
+    writeln("argumento --> {$arg}");
+  }
+  catch(Exception e){
+    arg = "/";  
+  } 
+
+  // Tira o espaço de arg entre o nome dos arquivos para não dar erro nos gestores de arquivos
+  arg = arg.replace(" ","\\ ");
+  // Imprime argumento passado ao gestor de arquivos
+  writeln("argumento --> {$arg}");
+  
+  // Se está no desktop ubuntu chama o nautilus, se não, chama o dolphin
+  if(desktop == "ubuntu-xorg"){
+    comando = "/usr/bin/nautilus.old {$arg}";
+    system(comando);
+    // Salva o comando passado em um log
+    logs(comando);   
+  }
+  else{
+    comando = "/usr/bin/dolphin.old {$arg}";
+    system(comando);
+    // Salva o comando passado em um log
+    logs(comando);
+  }
+}
